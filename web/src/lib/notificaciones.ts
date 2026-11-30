@@ -9,26 +9,38 @@ import { hoyISO } from "@/lib/fecha";
  */
 export interface Notificacion {
   id: string;
-  tipo: "renovacion";
+  tipo: "renovacion" | "cobro";
   clienteId: number;
   titulo: string;
   detalle: string;
-  dias: number; // días para vencer (negativo = ya venció)
+  dias: number; // días para vencer (negativo = ya venció); 0 para cobros
   nivel: "alerta" | "urgente";
   href: string;
 }
 
 export async function notificacionesPendientes(): Promise<Notificacion[]> {
   const hoy = hoyISO();
-  const rows = await consulta(
-    `select id, nombre, to_char(vence_el,'YYYY-MM-DD') vence, (vence_el - $1::date) dias
-       from public.clientes
-      where pago_unico and estado_actual = 'activo' and vence_el is not null
-        and vence_el <= ($1::date + interval '30 days')
-      order by vence_el asc`,
-    [hoy],
-  );
-  return rows.map((r: Record<string, unknown>) => {
+  const [renov, cobros] = await Promise.all([
+    consulta(
+      `select id, nombre, to_char(vence_el,'YYYY-MM-DD') vence, (vence_el - $1::date) dias
+         from public.clientes
+        where pago_unico and estado_actual = 'activo' and vence_el is not null
+          and vence_el <= ($1::date + interval '30 days')
+        order by vence_el asc`,
+      [hoy],
+    ),
+    // Cobros fallidos de Stripe aún sin pagar: visibles en la campanita; urgentes al 3er aviso.
+    consulta(
+      `select pf.id, pf.intentos, pf.recordatorios, coalesce(pf.monto,0)::float monto, pf.moneda,
+              coalesce(c.nombre, pf.cliente_nombre) nombre, pf.cliente_id
+         from public.pago_fallido pf
+         left join public.clientes c on c.id = pf.cliente_id
+        where pf.estado = 'activo'
+        order by pf.intentos desc, pf.ultimo_fallo desc`,
+    ),
+  ]);
+
+  const nRenov: Notificacion[] = renov.map((r: Record<string, unknown>) => {
     const dias = Number(r.dias);
     const detalle = dias < 0
       ? `Venció hace ${Math.abs(dias)} ${Math.abs(dias) === 1 ? "día" : "días"}`
@@ -38,10 +50,29 @@ export async function notificacionesPendientes(): Promise<Notificacion[]> {
       tipo: "renovacion" as const,
       clienteId: Number(r.id),
       titulo: `${String(r.nombre)} · renovación de pago único`,
-      detalle,
-      dias,
+      detalle, dias,
       nivel: dias <= 7 ? "urgente" : "alerta",
       href: `/membresias/${Number(r.id)}`,
     };
   });
+
+  const nCobros: Notificacion[] = cobros.map((r: Record<string, unknown>) => {
+    const intentos = Number(r.intentos ?? 1);
+    const recordatorios = Number(r.recordatorios ?? 0);
+    const detalle = intentos >= 3
+      ? `Avisado ${recordatorios || 3} ${(recordatorios || 3) === 1 ? "vez" : "veces"} y aún no paga (${intentos} intentos de cobro fallidos)`
+      : `Pago fallido en Stripe · ${intentos} ${intentos === 1 ? "intento" : "intentos"}`;
+    const cid = r.cliente_id != null ? Number(r.cliente_id) : 0;
+    return {
+      id: `cobro-${r.id}`,
+      tipo: "cobro" as const,
+      clienteId: cid,
+      titulo: `${String(r.nombre ?? "Cliente")} · cobro pendiente`,
+      detalle, dias: 0,
+      nivel: intentos >= 3 ? "urgente" : "alerta",
+      href: cid ? `/trd/clientes/${cid}` : `/trd/clientes/facturacion`,
+    };
+  });
+
+  return [...nCobros, ...nRenov];
 }

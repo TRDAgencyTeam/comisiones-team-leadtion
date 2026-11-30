@@ -65,65 +65,86 @@ export function plantillaContratoFirma(d: { nombre: string; titulo: string; enla
   return { subject, html };
 }
 
-/** Variante del correo de cobro fallido según el plan del cliente. */
-export type VarianteCobro = "licencia_soporte" | "licencia" | "agencia";
+/** Marca con la que sale el correo de cobro (según el servicio del cliente). */
+export type MarcaCobro = "leadtion" | "trd";
 
 const usdCobro = (n: number, moneda: string) =>
   new Intl.NumberFormat("es-CO", { style: "currency", currency: (moneda || "usd").toUpperCase(), maximumFractionDigits: 2 }).format(n);
 
+const LOGO_LEADTION = `${BASE_URL}/brand/leadtion-logo-black.png`;
+
 /**
- * Correo de RECUPERACIÓN de cobro (dunning): la tarjeta del cliente falló. Mensaje
- * distinto según su plan y botón al enlace SEGURO de Stripe para actualizar el método de
- * pago y pagar (nunca pedimos datos de tarjeta por correo). `recordatorio` suaviza el
- * encabezado cuando es un aviso de seguimiento (no el primero).
+ * Correo de RECUPERACIÓN de cobro (dunning): la tarjeta del cliente falló. Siempre con
+ * tono AMIGABLE (un recordatorio, no un cobro agresivo). Cambia según:
+ *  - `marca`: Leadtion (membresías/soporte, el cliente conoce Leadtion) o TRD Agency
+ *    (planes de marketing, el cliente conoce TRD) → logo + voz distintos.
+ *  - `nivel` (1/2/3): 1 primer recordatorio · 2 segundo aviso (puede pausarse) · 3 último.
+ *  - `motivoTexto`: motivo suave del rechazo (opcional), ej. "parece que tu tarjeta no
+ *    tiene fondos".
+ * El botón lleva al enlace SEGURO de Stripe (nunca pedimos datos de tarjeta por correo).
  */
 export function plantillaCobroFallido(d: {
   nombre: string;
-  variante: VarianteCobro;
+  marca: MarcaCobro;
+  nivel: 1 | 2 | 3;
+  conSoporte?: boolean;
   concepto: string;
   monto: number;
   moneda: string;
   hostedUrl: string | null;
-  recordatorio?: boolean;
+  motivoTexto?: string | null;
 }): { subject: string; html: string } {
   const primer = d.nombre.trim().split(/\s+/)[0] || d.nombre;
   const montoTxt = d.monto > 0 ? usdCobro(d.monto, d.moneda) : null;
+  const esLeadtion = d.marca === "leadtion";
+  const marcaNombre = esLeadtion ? "Leadtion" : "TRD Agency";
+  const logo = esLeadtion ? LOGO_LEADTION : LOGO_EMAIL;
+  const quePasa = esLeadtion
+    ? (d.conSoporte ? "tu cuenta, tu licencia y tu soporte de Leadtion" : "tu cuenta y tu licencia de Leadtion")
+    : "tus campañas y servicios con TRD Agency";
 
-  const copy: Record<VarianteCobro, { subject: string; intro: string; cuerpo: string }> = {
-    licencia_soporte: {
-      subject: "Mantén tu cuenta y tu soporte activos — pago pendiente",
-      intro: "No pudimos procesar el pago de tu suscripción",
-      cuerpo: "Para que tu <b>cuenta, tu licencia y tu soporte</b> sigan activos sin interrupciones, por favor actualiza tu método de pago y completa el cobro. Si no se regulariza, el servicio y la atención podrían pausarse.",
+  const nivelTxt: Record<1 | 2 | 3, { etiqueta: string; subject: string; mensaje: string }> = {
+    1: {
+      etiqueta: "Primer recordatorio",
+      subject: `Primer recordatorio · mantén ${esLeadtion ? "tu cuenta de Leadtion" : "tu servicio con TRD"} al día`,
+      mensaje: `Queríamos avisarte, con toda la buena onda, que tu pago no se pudo procesar. Para que <b>${quePasa}</b> siga${esLeadtion && d.conSoporte ? "n" : ""} activo${esLeadtion && d.conSoporte ? "s" : ""} sin ninguna interrupción, solo necesitas actualizar tu método de pago desde el botón de abajo. 🙌`,
     },
-    licencia: {
-      subject: "Tu licencia tiene un pago pendiente",
-      intro: "No pudimos procesar el pago de tu licencia",
-      cuerpo: "Para mantener tu <b>licencia</b> activa, por favor actualiza tu método de pago y completa el cobro desde el botón de abajo.",
+    2: {
+      etiqueta: "Segundo aviso",
+      subject: `Segundo aviso · tu pago sigue pendiente`,
+      mensaje: `Este es tu <b>segundo aviso</b>: el pago aún no se ha podido procesar. Para evitar que <b>${quePasa}</b> se pause, por favor actualiza tu método de pago hoy. Es muy rápido y lo haces de forma segura desde el botón.`,
     },
-    agencia: {
-      subject: "Pago pendiente de tu servicio con TRD",
-      intro: "No pudimos procesar el pago de tu servicio",
-      cuerpo: "Para que tus <b>campañas y servicios</b> sigan corriendo sin pausas, por favor actualiza tu método de pago y completa el cobro. Si quieres, responde este correo y te ayudamos.",
+    3: {
+      etiqueta: "Último aviso",
+      subject: `Último aviso · evita la pausa de tu servicio`,
+      mensaje: `Este es el <b>último aviso</b> antes de que ${quePasa} pueda pausarse. No queremos que eso pase 🙏 — con actualizar tu método de pago desde el botón, todo vuelve a la normalidad al instante. Si tienes algún inconveniente, respóndenos y lo resolvemos juntos.`,
     },
   };
-  const c = copy[d.variante];
-  const subject = d.recordatorio ? `Recordatorio · ${c.subject}` : c.subject;
+  const nv = nivelTxt[d.nivel];
+  const subject = `${nv.subject} · ${marcaNombre}`;
 
+  const motivoLinea = d.motivoTexto
+    ? `<p style="font-size:14px;color:#586274;background:#f6f5fb;border-radius:10px;padding:10px 14px;margin:14px 0">💳 ${d.motivoTexto}.</p>`
+    : "";
+
+  const colorBtn = esLeadtion ? "#6d5ac0" : "#141320";
   const boton = d.hostedUrl
-    ? `<div style="text-align:center;margin:24px 0">
-         <a href="${d.hostedUrl}" style="display:inline-block;background:#6d5ac0;color:#fff;text-decoration:none;font-weight:700;padding:14px 26px;border-radius:11px;font-size:16px">Actualizar pago y continuar →</a>
+    ? `<div style="text-align:center;margin:22px 0">
+         <a href="${d.hostedUrl}" style="display:inline-block;background:${colorBtn};color:#fff;text-decoration:none;font-weight:700;padding:14px 26px;border-radius:11px;font-size:16px">Actualizar mi pago →</a>
        </div>
        <p style="font-size:12px;color:#8a8a9a;text-align:center">Pago seguro procesado por Stripe. No compartas este enlace.</p>`
-    : `<p style="font-size:14px;color:#586274">Por favor responde este correo para ayudarte a actualizar tu método de pago.</p>`;
+    : `<p style="font-size:14px;color:#586274">Por favor responde este correo y te ayudamos a actualizar tu método de pago.</p>`;
 
   const html = `
   <div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;color:#141922">
-    ${encabezadoEmail()}
-    <p style="font-size:15px">Hola ${primer}, ${c.intro}${montoTxt ? ` de <b>${montoTxt}</b>` : ""}${d.concepto ? ` (${d.concepto})` : ""}.</p>
-    <p style="font-size:15px;line-height:1.6">${c.cuerpo}</p>
+    <img src="${logo}" alt="${marcaNombre}" height="40" style="height:40px;margin-bottom:12px" />
+    <p style="font-size:12px;letter-spacing:.4px;color:#9a9ab0;text-transform:uppercase;margin:0 0 6px">${nv.etiqueta}</p>
+    <p style="font-size:15px">Hola ${primer} 👋${montoTxt ? `, sobre tu pago de <b>${montoTxt}</b>${d.concepto ? ` (${d.concepto})` : ""}` : ""}.</p>
+    <p style="font-size:15px;line-height:1.6">${nv.mensaje}</p>
+    ${motivoLinea}
     ${boton}
-    <p style="font-size:13px;color:#586274;margin-top:14px">¿Dudas? Responde este correo a <a href="mailto:${REPLY_TO}" style="color:#2e2a6e">${REPLY_TO}</a>. Si ya actualizaste tu pago, ignora este mensaje.</p>
-    <p style="font-size:14px;margin-top:14px"><strong>Equipo TRD</strong></p>
+    <p style="font-size:13px;color:#586274;margin-top:14px">¿Dudas? Responde este correo a <a href="mailto:${REPLY_TO}" style="color:#2e2a6e">${REPLY_TO}</a>. Si ya actualizaste tu pago, ignora este mensaje. 💛</p>
+    <p style="font-size:14px;margin-top:14px"><strong>Equipo ${marcaNombre}</strong></p>
   </div>`;
   return { subject, html };
 }

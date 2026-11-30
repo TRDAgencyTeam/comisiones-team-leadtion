@@ -2,7 +2,108 @@ import "server-only";
 import type Stripe from "stripe";
 import { consulta } from "@/lib/db";
 import { hoyISO } from "@/lib/fecha";
-import { emparejarCliente, datosCustomer } from "@/lib/stripe";
+import { emparejarCliente, datosCustomer, getStripe } from "@/lib/stripe";
+import { configDunning } from "@/lib/dunning";
+
+/** Descripción del cobro en Stripe (línea del invoice o descripción general). */
+function descripcionInvoice(inv: Stripe.Invoice): string {
+  const linea = inv.lines?.data?.[0]?.description ?? null;
+  const general = (inv as unknown as { description?: string | null }).description ?? null;
+  return (linea || general || "").trim();
+}
+
+/** Monto del invoice en unidades (no centavos). */
+const montoInvoice = (inv: Stripe.Invoice): number => (inv.amount_due ?? inv.total ?? 0) / 100;
+
+/**
+ * ¿Es una recarga de GHL (u otro cobro que NO amerita aviso)? Las recargas salen con
+ * descripción "Auto-Recharge for Subscriptions" / WhatsApp API; también se descarta por
+ * monto pequeño (red de seguridad). Reglas en config_dunning (editables).
+ */
+function esRecarga(desc: string, monto: number, cfg: { recargaPatron: string; recargaMontoMax: number }): boolean {
+  const patron = new RegExp(cfg.recargaPatron, "i");
+  if (desc && patron.test(desc)) return true;
+  if (monto > 0 && monto <= cfg.recargaMontoMax) return true;
+  return false;
+}
+
+/** Texto amigable (español) del motivo del rechazo, por código de Stripe. */
+const MOTIVOS: Record<string, string> = {
+  insufficient_funds: "parece que tu tarjeta no tiene fondos suficientes",
+  expired_card: "tu tarjeta está vencida",
+  incorrect_cvc: "el código de seguridad (CVC) no coincide",
+  invalid_cvc: "el código de seguridad (CVC) no es válido",
+  incorrect_number: "el número de la tarjeta es incorrecto",
+  invalid_expiry_month: "la fecha de vencimiento de la tarjeta no es válida",
+  invalid_expiry_year: "la fecha de vencimiento de la tarjeta no es válida",
+  card_declined: "tu banco rechazó el cobro",
+  do_not_honor: "tu banco rechazó el cobro",
+  generic_decline: "tu banco rechazó el cobro",
+  transaction_not_allowed: "tu banco no permitió esta transacción",
+  card_not_supported: "tu tarjeta no admite este tipo de cobro",
+  currency_not_supported: "tu tarjeta no admite esta moneda",
+  processing_error: "hubo un problema temporal al procesar el pago",
+  try_again_later: "hubo un problema temporal; se puede reintentar en un momento",
+  authentication_required: "tu banco pidió una verificación adicional",
+  // Casos delicados → mensaje neutro, sin alarmar.
+  lost_card: "hubo un problema con tu tarjeta",
+  stolen_card: "hubo un problema con tu tarjeta",
+  fraudulent: "hubo un problema con tu tarjeta",
+  pickup_card: "hubo un problema con tu tarjeta",
+};
+
+/** Lee el motivo del rechazo del PaymentIntent asociado al invoice (best-effort). */
+async function motivoRechazo(inv: Stripe.Invoice): Promise<{ codigo: string | null; texto: string | null }> {
+  try {
+    const anyInv = inv as unknown as {
+      payment_intent?: string | { id: string } | null;
+      payments?: { data?: Array<{ payment?: { payment_intent?: string }; payment_intent?: string }> };
+    };
+    let piId: string | null =
+      typeof anyInv.payment_intent === "string" ? anyInv.payment_intent : (anyInv.payment_intent?.id ?? null);
+    if (!piId && Array.isArray(anyInv.payments?.data) && anyInv.payments!.data!.length) {
+      const last = anyInv.payments!.data![anyInv.payments!.data!.length - 1];
+      piId = last?.payment?.payment_intent ?? last?.payment_intent ?? null;
+    }
+    if (!piId) return { codigo: null, texto: null };
+    const pi = await getStripe().paymentIntents.retrieve(piId);
+    const err = pi.last_payment_error;
+    if (!err) return { codigo: null, texto: null };
+    const codigo = err.decline_code || err.code || null;
+    const texto = (codigo && MOTIVOS[codigo]) || "no se pudo procesar el pago con tu tarjeta";
+    return { codigo, texto };
+  } catch {
+    return { codigo: null, texto: null };
+  }
+}
+
+/** Marca y tipo de soporte del cobro, según el cliente emparejado y, si no hay, el monto. */
+async function marcaDe(
+  clienteId: number | null,
+  monto: number,
+  cfg: { leadtionMontos: string },
+): Promise<{ categoria: "leadtion" | "agencia"; marca: "leadtion" | "trd"; conSoporte: boolean }> {
+  if (clienteId) {
+    const r = await consulta(
+      `select coalesce(es_agencia,false) es_agencia, coalesce(soporte_valor,0)::float soporte
+         from public.clientes where id = $1`,
+      [clienteId],
+    );
+    const c = r[0] as Record<string, unknown> | undefined;
+    const esAgencia = Boolean(c?.es_agencia);
+    return {
+      categoria: esAgencia ? "agencia" : "leadtion",
+      marca: esAgencia ? "trd" : "leadtion",
+      conSoporte: Number(c?.soporte ?? 0) > 0,
+    };
+  }
+  // Sin cliente: deduce por monto. Montos típicos de Leadtion (membresía/soporte) → Leadtion.
+  const montosLt = cfg.leadtionMontos.split(",").map((s) => Number(s.trim())).filter((n) => n > 0);
+  const esLeadtion = montosLt.some((m) => Math.abs(m - monto) <= 1);
+  return esLeadtion
+    ? { categoria: "leadtion", marca: "leadtion", conSoporte: false }
+    : { categoria: "agencia", marca: "trd", conSoporte: false };
+}
 
 /**
  * Lógica de base de datos del lado del WEBHOOK de Stripe. No es una server action: el
@@ -61,6 +162,9 @@ async function contactoDeInvoice(inv: Stripe.Invoice): Promise<{ email: string |
 export async function onInvoicePagada(inv: Stripe.Invoice): Promise<void> {
   const { email, nombre, customerId } = await contactoDeInvoice(inv);
   const { clienteId } = await emparejarCliente({ customerId, email, nombre });
+  // Recarga GHL: no toca facturas internas (evita marcar por error una recurrente del mes).
+  const cfg = await configDunning();
+  if (esRecarga(descripcionInvoice(inv), montoInvoice(inv), cfg)) return;
   const hoy = hoyISO();
   const invId = inv.id ?? null;
   const subId = subIdDe(inv);
@@ -118,32 +222,41 @@ export async function onInvoicePagada(inv: Stripe.Invoice): Promise<void> {
  * Devuelve el id del cobro fallido (para disparar el aviso).
  */
 export async function onInvoiceFallida(inv: Stripe.Invoice): Promise<number | null> {
+  const invId = inv.id ?? null;
+  if (!invId) return null;
+  const cfg = await configDunning();
+  const desc = descripcionInvoice(inv);
+  const monto = montoInvoice(inv);
+  // Recarga GHL (u otro cobro ambiguo ≤ tope): NO genera aviso.
+  if (esRecarga(desc, monto, cfg)) return null;
+
   const { email, nombre, customerId } = await contactoDeInvoice(inv);
   const { clienteId, clienteNombre } = await emparejarCliente({ customerId, email, nombre });
-  const invId = inv.id ?? null;
   const subId = subIdDe(inv);
-  const monto = (inv.amount_due ?? inv.total ?? 0) / 100; // Stripe usa centavos
   const moneda = (inv.currency ?? "usd").toLowerCase();
   const hosted = inv.hosted_invoice_url ?? null;
-  const concepto = inv.lines?.data?.[0]?.description
-    ?? (inv as unknown as { description?: string }).description
-    ?? "Suscripción";
-
-  if (!invId) return null;
+  const concepto = desc || "Suscripción";
+  const { categoria, marca } = await marcaDe(clienteId, monto, cfg);
+  const motivo = await motivoRechazo(inv);
 
   const r = await consulta(
     `insert into public.pago_fallido
-       (cliente_id, cliente_nombre, stripe_invoice_id, stripe_subscription_id, concepto, monto, moneda, hosted_url, estado)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,'activo')
+       (cliente_id, cliente_nombre, stripe_invoice_id, stripe_subscription_id, concepto, monto, moneda,
+        hosted_url, estado, categoria, marca, descripcion, motivo_codigo, motivo_texto)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,'activo',$9,$10,$11,$12,$13)
      on conflict (stripe_invoice_id) do update
        set intentos = public.pago_fallido.intentos + 1,
            ultimo_fallo = now(),
            estado = 'activo',
            hosted_url = coalesce(excluded.hosted_url, public.pago_fallido.hosted_url),
            cliente_id = coalesce(public.pago_fallido.cliente_id, excluded.cliente_id),
+           categoria = excluded.categoria, marca = excluded.marca, descripcion = excluded.descripcion,
+           motivo_codigo = coalesce(excluded.motivo_codigo, public.pago_fallido.motivo_codigo),
+           motivo_texto  = coalesce(excluded.motivo_texto,  public.pago_fallido.motivo_texto),
            actualizado_en = now()
      returning id`,
-    [clienteId, clienteNombre ?? nombre, invId, subId, concepto, monto, moneda, hosted],
+    [clienteId, clienteNombre ?? nombre, invId, subId, concepto, monto, moneda,
+     hosted, categoria, marca, desc || null, motivo.codigo, motivo.texto],
   );
   return r.length ? Number(r[0]!.id) : null;
 }
