@@ -65,6 +65,69 @@ export function plantillaContratoFirma(d: { nombre: string; titulo: string; enla
   return { subject, html };
 }
 
+/** Variante del correo de cobro fallido según el plan del cliente. */
+export type VarianteCobro = "licencia_soporte" | "licencia" | "agencia";
+
+const usdCobro = (n: number, moneda: string) =>
+  new Intl.NumberFormat("es-CO", { style: "currency", currency: (moneda || "usd").toUpperCase(), maximumFractionDigits: 2 }).format(n);
+
+/**
+ * Correo de RECUPERACIÓN de cobro (dunning): la tarjeta del cliente falló. Mensaje
+ * distinto según su plan y botón al enlace SEGURO de Stripe para actualizar el método de
+ * pago y pagar (nunca pedimos datos de tarjeta por correo). `recordatorio` suaviza el
+ * encabezado cuando es un aviso de seguimiento (no el primero).
+ */
+export function plantillaCobroFallido(d: {
+  nombre: string;
+  variante: VarianteCobro;
+  concepto: string;
+  monto: number;
+  moneda: string;
+  hostedUrl: string | null;
+  recordatorio?: boolean;
+}): { subject: string; html: string } {
+  const primer = d.nombre.trim().split(/\s+/)[0] || d.nombre;
+  const montoTxt = d.monto > 0 ? usdCobro(d.monto, d.moneda) : null;
+
+  const copy: Record<VarianteCobro, { subject: string; intro: string; cuerpo: string }> = {
+    licencia_soporte: {
+      subject: "Mantén tu cuenta y tu soporte activos — pago pendiente",
+      intro: "No pudimos procesar el pago de tu suscripción",
+      cuerpo: "Para que tu <b>cuenta, tu licencia y tu soporte</b> sigan activos sin interrupciones, por favor actualiza tu método de pago y completa el cobro. Si no se regulariza, el servicio y la atención podrían pausarse.",
+    },
+    licencia: {
+      subject: "Tu licencia tiene un pago pendiente",
+      intro: "No pudimos procesar el pago de tu licencia",
+      cuerpo: "Para mantener tu <b>licencia</b> activa, por favor actualiza tu método de pago y completa el cobro desde el botón de abajo.",
+    },
+    agencia: {
+      subject: "Pago pendiente de tu servicio con TRD",
+      intro: "No pudimos procesar el pago de tu servicio",
+      cuerpo: "Para que tus <b>campañas y servicios</b> sigan corriendo sin pausas, por favor actualiza tu método de pago y completa el cobro. Si quieres, responde este correo y te ayudamos.",
+    },
+  };
+  const c = copy[d.variante];
+  const subject = d.recordatorio ? `Recordatorio · ${c.subject}` : c.subject;
+
+  const boton = d.hostedUrl
+    ? `<div style="text-align:center;margin:24px 0">
+         <a href="${d.hostedUrl}" style="display:inline-block;background:#6d5ac0;color:#fff;text-decoration:none;font-weight:700;padding:14px 26px;border-radius:11px;font-size:16px">Actualizar pago y continuar →</a>
+       </div>
+       <p style="font-size:12px;color:#8a8a9a;text-align:center">Pago seguro procesado por Stripe. No compartas este enlace.</p>`
+    : `<p style="font-size:14px;color:#586274">Por favor responde este correo para ayudarte a actualizar tu método de pago.</p>`;
+
+  const html = `
+  <div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;color:#141922">
+    ${encabezadoEmail()}
+    <p style="font-size:15px">Hola ${primer}, ${c.intro}${montoTxt ? ` de <b>${montoTxt}</b>` : ""}${d.concepto ? ` (${d.concepto})` : ""}.</p>
+    <p style="font-size:15px;line-height:1.6">${c.cuerpo}</p>
+    ${boton}
+    <p style="font-size:13px;color:#586274;margin-top:14px">¿Dudas? Responde este correo a <a href="mailto:${REPLY_TO}" style="color:#2e2a6e">${REPLY_TO}</a>. Si ya actualizaste tu pago, ignora este mensaje.</p>
+    <p style="font-size:14px;margin-top:14px"><strong>Equipo TRD</strong></p>
+  </div>`;
+  return { subject, html };
+}
+
 export async function enviarEmail({ to, subject, html, replyTo }: CorreoParams): Promise<void> {
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.RESEND_FROM;

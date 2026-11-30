@@ -55,6 +55,9 @@ export async function updateSession(request: NextRequest) {
     // dentro de la propia ruta, no con el login. Sin esto el middleware los mandaba
     // a /login y nunca corrían.
     request.nextUrl.pathname.startsWith("/api/cron") ||
+    // El webhook de Stripe es PÚBLICO (Stripe no tiene sesión), pero NO queda abierto:
+    // la propia ruta valida la firma con STRIPE_WEBHOOK_SECRET sobre el cuerpo crudo.
+    request.nextUrl.pathname.startsWith("/api/stripe/webhook") ||
     // El portal de firma del cliente es PÚBLICO: el cliente abre su contrato por un
     // token único (sin cuenta) para firmarlo.
     request.nextUrl.pathname.startsWith("/firmar");
