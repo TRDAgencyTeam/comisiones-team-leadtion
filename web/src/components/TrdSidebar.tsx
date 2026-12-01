@@ -18,6 +18,7 @@ const NAV: Entrada[] = [
   { href: "/trd/clientes/facturacion", label: "Facturación", ic: "🧾" },
   { href: "/trd/servicios", label: "Servicios y productos", ic: "🏷️" },
   { href: "/trd/contratos", label: "Contratos", ic: "✍️" },
+  { href: "/trd/clientes/cobros", label: "Cobros fallidos", ic: "💳" },
   {
     key: "egresos", label: "Egresos", ic: "⬦", href: "/trd/clientes/egresos",
     hijos: [

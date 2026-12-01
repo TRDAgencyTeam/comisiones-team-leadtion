@@ -1892,3 +1892,36 @@ input[type="month"]::-webkit-calendar-picker-indicator { cursor: pointer; }
 .liq-res > div:not(.liq-cuadre) { display: flex; justify-content: space-between; font-size: 0.88rem; }
 .liq-res > div:not(.liq-cuadre) span { color: var(--muted); }
 .liq-neg { color: var(--danger); }
+
+/* === Cobros fallidos (dunning Stripe) === */
+.cfb .cf-title { display: inline-flex; align-items: center; gap: 8px; }
+.cfb-strip { grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 760px) { .cfb-strip { grid-template-columns: 1fr; } }
+.cfb-marca { display: inline-block; font-size: 0.72rem; font-weight: 700; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+.cfb-marca.leadtion { color: #6d5ac0; background: color-mix(in srgb, #6d5ac0 14%, transparent); }
+.cfb-marca.trd { color: var(--text); background: color-mix(in srgb, var(--text) 10%, transparent); }
+.cfb-motivo { font-size: 0.8rem; color: var(--muted); max-width: 220px; }
+.cfb-intentos { display: inline-block; min-width: 26px; text-align: center; font-weight: 800; font-variant-numeric: tabular-nums; padding: 2px 8px; border-radius: 8px; background: var(--pending-soft); color: var(--pending); }
+.cfb-intentos.alto { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
+.cfb-avisos { display: flex; flex-direction: column; gap: 1px; font-size: 0.78rem; }
+.cfb-avisos small { color: var(--muted); font-size: 0.68rem; }
+.cfb-avisos .wa { color: var(--paid); font-weight: 700; font-size: 0.68rem; }
+.cfb-urgente { background: color-mix(in srgb, var(--danger) 6%, transparent); }
+.cfb-acc { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.cfb-acc .cf-btn { padding: 6px 11px; font-size: 0.8rem; }
+.cf-btn-ghost.ok { color: var(--paid); border-color: color-mix(in srgb, var(--paid) 40%, var(--border)); }
+.cf-btn-ghost.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }
+.cfb-estado { font-size: 0.75rem; font-weight: 700; padding: 3px 10px; border-radius: 999px; }
+.cfb-estado.recuperado { color: var(--paid); background: color-mix(in srgb, var(--paid) 14%, transparent); }
+.cfb-estado.cancelado { color: var(--muted); background: color-mix(in srgb, var(--muted) 14%, transparent); }
+.cfb-config { margin-top: 22px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 4px 16px; }
+.cfb-config > summary { cursor: pointer; font-weight: 700; padding: 12px 0; display: flex; align-items: center; gap: 8px; }
+.cfb-config-form { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; padding: 8px 0 18px; }
+.cfb-field { display: flex; flex-direction: column; gap: 5px; }
+.cfb-field.ancho { grid-column: 1 / -1; }
+.cfb-field label { font-size: 0.78rem; color: var(--muted); font-weight: 600; }
+.cfb-field input { padding: 9px 11px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--text); font-family: inherit; font-size: 0.9rem; }
+.cfb-switch { grid-column: 1 / -1; display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: 0.9rem; }
+.cfb-switch input { width: 18px; height: 18px; }
+.cfb-config-foot { grid-column: 1 / -1; }
+@media (max-width: 760px) { .cfb-config-form { grid-template-columns: 1fr; } }
