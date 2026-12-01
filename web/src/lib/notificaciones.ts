@@ -70,7 +70,7 @@ export async function notificacionesPendientes(): Promise<Notificacion[]> {
       titulo: `${String(r.nombre ?? "Cliente")} · cobro pendiente`,
       detalle, dias: 0,
       nivel: intentos >= 3 ? "urgente" : "alerta",
-      href: cid ? `/trd/clientes/${cid}` : `/trd/clientes/facturacion`,
+      href: `/trd/clientes/cobros`,
     };
   });
 

@@ -100,52 +100,57 @@ export function plantillaCobroFallido(d: {
   const esLeadtion = d.marca === "leadtion";
   const marcaNombre = esLeadtion ? "Leadtion" : "TRD Agency";
   const logo = esLeadtion ? LOGO_LEADTION : LOGO_EMAIL;
-  const quePasa = esLeadtion
-    ? (d.conSoporte ? "tu cuenta, tu licencia y tu soporte de Leadtion" : "tu cuenta y tu licencia de Leadtion")
-    : "tus campañas y servicios con TRD Agency";
+  // Cómo nos referimos a lo que el cliente tiene con nosotros, según la marca.
+  const elServicio = esLeadtion ? "tu servicio de Leadtion" : "tus servicios con TRD Agency";
+  // Limpia la descripción cruda de Stripe: quita "1 × " y "(at $197.00 / month)".
+  const concepto = (d.concepto || "")
+    .replace(/^\s*\d+\s*[×x]\s*/i, "")
+    .replace(/\s*\(\s*at\s+\$?[\d.,]+\s*\/\s*\w+\s*\)\s*$/i, "")
+    .trim();
+  const refPago = [concepto || null, montoTxt ? `por ${montoTxt}` : null].filter(Boolean).join(" ");
 
   const nivelTxt: Record<1 | 2 | 3, { etiqueta: string; subject: string; mensaje: string }> = {
     1: {
-      etiqueta: "Primer recordatorio",
-      subject: `Primer recordatorio · mantén ${esLeadtion ? "tu cuenta de Leadtion" : "tu servicio con TRD"} al día`,
-      mensaje: `Queríamos avisarte, con toda la buena onda, que tu pago no se pudo procesar. Para que <b>${quePasa}</b> siga${esLeadtion && d.conSoporte ? "n" : ""} activo${esLeadtion && d.conSoporte ? "s" : ""} sin ninguna interrupción, solo necesitas actualizar tu método de pago desde el botón de abajo. 🙌`,
+      etiqueta: "Recordatorio de pago",
+      subject: `Recordatorio de pago · ${marcaNombre}`,
+      mensaje: `Te escribimos para informarte que no fue posible procesar el pago${refPago ? ` de <b>${refPago}</b>` : ""}. Para mantener ${elServicio} activo sin interrupciones, por favor actualiza tu método de pago en el siguiente enlace.`,
     },
     2: {
-      etiqueta: "Segundo aviso",
-      subject: `Segundo aviso · tu pago sigue pendiente`,
-      mensaje: `Este es tu <b>segundo aviso</b>: el pago aún no se ha podido procesar. Para evitar que <b>${quePasa}</b> se pause, por favor actualiza tu método de pago hoy. Es muy rápido y lo haces de forma segura desde el botón.`,
+      etiqueta: "Segundo recordatorio",
+      subject: `Segundo recordatorio · pago pendiente · ${marcaNombre}`,
+      mensaje: `Queremos recordarte que aún no hemos podido procesar el pago${refPago ? ` de <b>${refPago}</b>` : ""}. Para evitar la suspensión de ${elServicio}, te pedimos actualizar tu método de pago a la mayor brevedad.`,
     },
     3: {
-      etiqueta: "Último aviso",
-      subject: `Último aviso · evita la pausa de tu servicio`,
-      mensaje: `Este es el <b>último aviso</b> antes de que ${quePasa} pueda pausarse. No queremos que eso pase 🙏 — con actualizar tu método de pago desde el botón, todo vuelve a la normalidad al instante. Si tienes algún inconveniente, respóndenos y lo resolvemos juntos.`,
+      etiqueta: "Último recordatorio",
+      subject: `Último recordatorio · pago pendiente · ${marcaNombre}`,
+      mensaje: `Este es el último recordatorio sobre el pago pendiente${refPago ? ` de <b>${refPago}</b>` : ""}. Si no se regulariza en los próximos días, ${elServicio} será suspendido. Puedes actualizar tu método de pago en el siguiente enlace; si ya realizaste el pago o tienes algún inconveniente, por favor contáctanos.`,
     },
   };
   const nv = nivelTxt[d.nivel];
-  const subject = `${nv.subject} · ${marcaNombre}`;
+  const subject = nv.subject;
 
   const motivoLinea = d.motivoTexto
-    ? `<p style="font-size:14px;color:#586274;background:#f6f5fb;border-radius:10px;padding:10px 14px;margin:14px 0">💳 ${d.motivoTexto}.</p>`
+    ? `<p style="font-size:14px;color:#586274;background:#f6f6f9;border-left:3px solid #d0d0dc;border-radius:6px;padding:10px 14px;margin:16px 0">Motivo informado: ${d.motivoTexto}.</p>`
     : "";
 
   const colorBtn = esLeadtion ? "#6d5ac0" : "#141320";
   const boton = d.hostedUrl
-    ? `<div style="text-align:center;margin:22px 0">
-         <a href="${d.hostedUrl}" style="display:inline-block;background:${colorBtn};color:#fff;text-decoration:none;font-weight:700;padding:14px 26px;border-radius:11px;font-size:16px">Actualizar mi pago →</a>
+    ? `<div style="text-align:center;margin:24px 0">
+         <a href="${d.hostedUrl}" style="display:inline-block;background:${colorBtn};color:#fff;text-decoration:none;font-weight:700;padding:14px 28px;border-radius:10px;font-size:15px">Actualizar método de pago</a>
        </div>
-       <p style="font-size:12px;color:#8a8a9a;text-align:center">Pago seguro procesado por Stripe. No compartas este enlace.</p>`
-    : `<p style="font-size:14px;color:#586274">Por favor responde este correo y te ayudamos a actualizar tu método de pago.</p>`;
+       <p style="font-size:12px;color:#8a8a9a;text-align:center">Pago seguro gestionado por Stripe. No compartas este enlace.</p>`
+    : `<p style="font-size:14px;color:#586274">Por favor responde este correo y con gusto te ayudamos a actualizar tu método de pago.</p>`;
 
   const html = `
   <div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;color:#141922">
-    <img src="${logo}" alt="${marcaNombre}" height="40" style="height:40px;margin-bottom:12px" />
-    <p style="font-size:12px;letter-spacing:.4px;color:#9a9ab0;text-transform:uppercase;margin:0 0 6px">${nv.etiqueta}</p>
-    <p style="font-size:15px">Hola ${primer} 👋${montoTxt ? `, sobre tu pago de <b>${montoTxt}</b>${d.concepto ? ` (${d.concepto})` : ""}` : ""}.</p>
+    <img src="${logo}" alt="${marcaNombre}" height="38" style="height:38px;margin-bottom:14px" />
+    <p style="font-size:12px;letter-spacing:.4px;color:#9a9ab0;text-transform:uppercase;margin:0 0 10px">${nv.etiqueta}</p>
+    <p style="font-size:15px;line-height:1.6">Hola ${primer},</p>
     <p style="font-size:15px;line-height:1.6">${nv.mensaje}</p>
     ${motivoLinea}
     ${boton}
-    <p style="font-size:13px;color:#586274;margin-top:14px">¿Dudas? Responde este correo a <a href="mailto:${REPLY_TO}" style="color:#2e2a6e">${REPLY_TO}</a>. Si ya actualizaste tu pago, ignora este mensaje. 💛</p>
-    <p style="font-size:14px;margin-top:14px"><strong>Equipo ${marcaNombre}</strong></p>
+    <p style="font-size:13px;color:#586274;margin-top:16px">Si ya realizaste el pago, puedes ignorar este mensaje. Para cualquier consulta, escríbenos a <a href="mailto:${REPLY_TO}" style="color:#2e2a6e">${REPLY_TO}</a>.</p>
+    <p style="font-size:14px;margin-top:16px">Saludos,<br/><strong>Equipo ${marcaNombre}</strong></p>
   </div>`;
   return { subject, html };
 }

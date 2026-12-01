@@ -18,7 +18,6 @@ const NAV: Entrada[] = [
   { href: "/trd/clientes/facturacion", label: "Facturación", ic: "🧾" },
   { href: "/trd/servicios", label: "Servicios y productos", ic: "🏷️" },
   { href: "/trd/contratos", label: "Contratos", ic: "✍️" },
-  { href: "/trd/clientes/cobros", label: "Cobros fallidos", ic: "💳" },
   {
     key: "egresos", label: "Egresos", ic: "⬦", href: "/trd/clientes/egresos",
     hijos: [
@@ -33,6 +32,7 @@ const NAV: Entrada[] = [
       { href: "/trd/reg", label: "Registro contable", ic: "📒" },
       { href: "/trd/liquidacion", label: "Liquidación mensual", ic: "⇄" },
       { href: "/trd/clientes/caja", label: "Caja", ic: "🏦" },
+      { href: "/trd/clientes/cobros", label: "Cobros fallidos", ic: "💳" },
     ],
   },
 ];

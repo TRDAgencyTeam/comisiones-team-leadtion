@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { soloAdmin } from "@/lib/sesion";
 import { vistaCobrosFallidos, type CobroFallido } from "@/lib/cobros-fallidos";
 import { InfoTip } from "@/components/InfoTip";
@@ -32,7 +31,7 @@ function FilaActiva({ c }: { c: CobroFallido }) {
   return (
     <tr className={urgente ? "cfb-urgente" : ""}>
       <td className="nom">
-        {c.clienteId ? <Link href={`/trd/clientes/${c.clienteId}`} className="link-ver">{c.clienteNombre}</Link> : c.clienteNombre}
+        {c.clienteNombre}
         <small>{c.email ?? "sin correo"}{c.whatsapp ? ` · ${c.whatsapp}` : ""}</small>
       </td>
       <td><MarcaBadge marca={c.marca} /></td>
@@ -106,7 +105,7 @@ export default async function CobrosFallidosPage() {
               <tbody>
                 {resueltos.map((c) => (
                   <tr key={c.id}>
-                    <td className="nom">{c.clienteId ? <Link href={`/trd/clientes/${c.clienteId}`} className="link-ver">{c.clienteNombre}</Link> : c.clienteNombre}</td>
+                    <td className="nom">{c.clienteNombre}</td>
                     <td><MarcaBadge marca={c.marca} /></td>
                     <td className="srv">{c.concepto ?? "—"}</td>
                     <td className="r">{money(c.monto, c.moneda)}</td>
