@@ -113,7 +113,7 @@ export function plantillaCobroFallido(d: {
     1: {
       etiqueta: "Recordatorio de pago",
       subject: `Recordatorio de pago · ${marcaNombre}`,
-      mensaje: `Te escribimos para informarte que no fue posible procesar el pago${refPago ? ` de <b>${refPago}</b>` : ""}. Para mantener ${elServicio} activo sin interrupciones, por favor actualiza tu método de pago en el siguiente enlace.`,
+      mensaje: `Te escribimos para informarte que no fue posible procesar el pago${refPago ? ` de <b>${refPago}</b>` : ""}. Para evitar cualquier interrupción en ${elServicio}, por favor actualiza tu método de pago en el siguiente enlace.`,
     },
     2: {
       etiqueta: "Segundo recordatorio",
@@ -123,7 +123,7 @@ export function plantillaCobroFallido(d: {
     3: {
       etiqueta: "Último recordatorio",
       subject: `Último recordatorio · pago pendiente · ${marcaNombre}`,
-      mensaje: `Este es el último recordatorio sobre el pago pendiente${refPago ? ` de <b>${refPago}</b>` : ""}. Si no se regulariza en los próximos días, ${elServicio} será suspendido. Puedes actualizar tu método de pago en el siguiente enlace; si ya realizaste el pago o tienes algún inconveniente, por favor contáctanos.`,
+      mensaje: `Este es el último recordatorio sobre el pago pendiente${refPago ? ` de <b>${refPago}</b>` : ""}. Si no se regulariza en los próximos días, se suspenderá el acceso a ${elServicio}. Puedes actualizar tu método de pago en el siguiente enlace; si ya realizaste el pago o tienes algún inconveniente, por favor contáctanos.`,
     },
   };
   const nv = nivelTxt[d.nivel];
