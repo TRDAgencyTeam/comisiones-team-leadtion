@@ -92,7 +92,9 @@ export async function dispararDunning(
       motivoTexto: (p.motivo_texto as string | null) ?? null,
     });
     try {
-      await enviarEmail({ to: email, subject, html });
+      // Copia oculta siempre a Contabilidad (el cliente no la ve). Configurable por env.
+      const copia = process.env.DUNNING_EMAIL_COPIA || "contable@turincondigital.com";
+      await enviarEmail({ to: email, subject, html, bcc: copia });
       enviadoEmail = true;
     } catch {
       // no romper el flujo del webhook por un fallo de correo

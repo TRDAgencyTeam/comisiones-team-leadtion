@@ -16,6 +16,7 @@ export interface CorreoParams {
   subject: string;
   html: string;
   replyTo?: string;
+  bcc?: string | string[]; // copia oculta (el destinatario no la ve)
 }
 
 /** Correo al que responden los colaboradores (configurable por env). */
@@ -149,7 +150,7 @@ export function plantillaCobroFallido(d: {
   return { subject, html };
 }
 
-export async function enviarEmail({ to, subject, html, replyTo }: CorreoParams): Promise<void> {
+export async function enviarEmail({ to, subject, html, replyTo, bcc }: CorreoParams): Promise<void> {
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.RESEND_FROM;
   if (!apiKey || !from) {
@@ -164,7 +165,7 @@ export async function enviarEmail({ to, subject, html, replyTo }: CorreoParams):
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ from, to, subject, html, ...(replyTo ? { reply_to: replyTo } : {}) }),
+    body: JSON.stringify({ from, to, subject, html, ...(replyTo ? { reply_to: replyTo } : {}), ...(bcc ? { bcc } : {}) }),
   });
 
   if (!res.ok) {
