@@ -721,7 +721,10 @@ a.btn-pagar { text-decoration: none; display: inline-block; }
 .campana-pop { position: fixed; width: 300px; max-width: calc(100vw - 24px); max-height: 60vh; overflow-y: auto;
   background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 12px;
   box-shadow: 0 14px 44px rgba(0,0,0,0.3); z-index: 200; }
-.campana-pop-h { padding: 10px 14px; font-weight: 700; font-size: 0.85rem; border-bottom: 1px solid var(--border); }
+.campana-pop-h { padding: 10px 14px; font-weight: 700; font-size: 0.85rem; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.campana-pop-h .cp-sinleer { color: var(--accent); font-weight: 700; }
+.campana-pop-h .cp-marcar { background: none; border: none; color: var(--muted); font-size: 0.72rem; font-weight: 600; cursor: pointer; padding: 2px 4px; }
+.campana-pop-h .cp-marcar:hover { color: var(--text); text-decoration: underline; }
 .campana-pop-body { padding: 6px; }
 .campana-vacio { padding: 18px 12px; color: var(--muted); font-size: 0.85rem; text-align: center; margin: 0; }
 .campana-item { display: flex; gap: 10px; align-items: flex-start; padding: 9px 10px; border-radius: 9px;
@@ -732,6 +735,12 @@ a.btn-pagar { text-decoration: none; display: inline-block; }
 .campana-item .ci-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .campana-item .ci-txt b { font-size: 0.82rem; font-weight: 700; }
 .campana-item .ci-txt small { font-size: 0.75rem; color: var(--muted); }
+/* No leída: punto de color visible y un fondo sutil; leída: atenuada, sin color. */
+.campana-item:not(.leida) { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.campana-item:not(.leida) .ci-txt b { font-weight: 800; }
+.campana-item.urgente:not(.leida) { background: color-mix(in srgb, var(--danger) 9%, transparent); }
+.campana-item.leida { opacity: 0.62; }
+.campana-item.leida .ci-dot { background: var(--border); }
 
 /* Indicador de carga: logo TRD palpitando (loading.tsx del módulo /trd) */
 .trd-loading { min-height: 70vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: var(--muted); }
