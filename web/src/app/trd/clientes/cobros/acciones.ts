@@ -83,6 +83,45 @@ export async function enviarEjemplosCobro() {
   revalidar();
 }
 
+/** Envía el correo de REVISIÓN usando los datos de una fila ya existente en Cobros fallidos. */
+export async function enviarRevisionFila(formData: FormData) {
+  await soloAdmin();
+  const id = Number(formData.get("id"));
+  if (!Number.isFinite(id)) return;
+  if (!emailConfigurado()) { await flash("Correo no configurado"); return; }
+
+  const rows = await consulta(
+    `select pf.id, pf.concepto, pf.monto::float monto, pf.moneda, pf.hosted_url, pf.marca, pf.motivo_texto,
+            coalesce(pf.cliente_nombre, c.nombre) nombre, coalesce(pf.email, c.email) email
+       from public.pago_fallido pf left join public.clientes c on c.id = pf.cliente_id
+      where pf.id = $1 and pf.estado = 'activo'`,
+    [id],
+  );
+  const p = rows[0] as Record<string, unknown> | undefined;
+  if (!p || !p.email) { await flash("Sin correo para enviar"); return; }
+
+  const desdeMes = (String(p.motivo_texto ?? "").match(/desde\s+(.+)$/i)?.[1] ?? "").trim() || "los últimos meses";
+  const { subject, html } = plantillaRevisionPagos({
+    nombre: String(p.nombre ?? "cliente"),
+    marca: String(p.marca) === "trd" ? "trd" : "leadtion",
+    concepto: String(p.concepto ?? ""),
+    monto: Number(p.monto ?? 0),
+    moneda: String(p.moneda ?? "usd"),
+    desdeMes,
+    hostedUrl: (p.hosted_url as string | null) ?? null,
+  });
+  const copia = process.env.DUNNING_EMAIL_COPIA || "contable@turincondigital.com";
+  try {
+    await enviarEmail({ to: String(p.email), subject, html, bcc: copia });
+    await consulta(
+      `update public.pago_fallido set recordatorios = recordatorios + 1, ultimo_envio_email = now(), actualizado_en = now() where id = $1`,
+      [id],
+    );
+    await flash("Aviso de revisión enviado");
+  } catch { await flash("No se pudo enviar el correo"); }
+  revalidar();
+}
+
 /**
  * Envía un correo de REVISIÓN de pagos (caso especial: pagos fallando desde hace meses)
  * a un cliente, con copia a Contabilidad, y lo deja en seguimiento (pago_fallido activo).

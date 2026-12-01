@@ -1,7 +1,7 @@
 import { soloAdmin } from "@/lib/sesion";
 import { vistaCobrosFallidos, type CobroFallido } from "@/lib/cobros-fallidos";
 import { InfoTip } from "@/components/InfoTip";
-import { reenviarCobro, cerrarCobro, reactivarCobro, guardarConfigDunning, enviarEjemplosCobro, enviarAvisoRevision } from "./acciones";
+import { reenviarCobro, cerrarCobro, reactivarCobro, guardarConfigDunning, enviarEjemplosCobro, enviarAvisoRevision, enviarRevisionFila } from "./acciones";
 
 export const metadata = { title: "Cobros fallidos" };
 export const dynamic = "force-dynamic";
@@ -50,6 +50,7 @@ function FilaActiva({ c }: { c: CobroFallido }) {
         <span className="acc cfb-acc">
           {c.hostedUrl && <a href={c.hostedUrl} target="_blank" rel="noopener noreferrer" className="cf-btn cf-btn-ghost">Enlace de pago ↗</a>}
           <form action={reenviarCobro}><input type="hidden" name="id" value={c.id} /><button type="submit" className="cf-btn cf-btn-ghost">Reenviar aviso</button></form>
+          <form action={enviarRevisionFila}><input type="hidden" name="id" value={c.id} /><button type="submit" className="cf-btn cf-btn-ghost">Aviso de revisión</button></form>
           <form action={cerrarCobro}><input type="hidden" name="id" value={c.id} /><input type="hidden" name="estado" value="recuperado" /><button type="submit" className="cf-btn cf-btn-ghost ok">Ya pagó</button></form>
           <form action={cerrarCobro}><input type="hidden" name="id" value={c.id} /><input type="hidden" name="estado" value="cancelado" /><button type="submit" className="cf-btn cf-btn-ghost danger">Detener</button></form>
         </span>
