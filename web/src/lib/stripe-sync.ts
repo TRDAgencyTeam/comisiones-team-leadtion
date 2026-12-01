@@ -52,8 +52,21 @@ const MOTIVOS: Record<string, string> = {
   pickup_card: "hubo un problema con tu tarjeta",
 };
 
-/** Lee el motivo del rechazo del PaymentIntent asociado al invoice (best-effort). */
+const textoMotivo = (codigo: string | null): string =>
+  (codigo && MOTIVOS[codigo]) || "no se pudo procesar el pago con tu tarjeta";
+
+/**
+ * Motivo del rechazo (best-effort). En la API nueva de Stripe (Basil) el invoice del
+ * webhook YA NO trae `payment_intent`/`charge`, así que si no viene en el payload se
+ * re-lee el invoice expandiendo el pago para llegar al PaymentIntent y su last_payment_error.
+ */
 async function motivoRechazo(inv: Stripe.Invoice): Promise<{ codigo: string | null; texto: string | null }> {
+  const leerDePI = (pi: Stripe.PaymentIntent | null | undefined): { codigo: string | null; texto: string | null } | null => {
+    const err = pi?.last_payment_error;
+    if (!err) return null;
+    const codigo = err.decline_code || err.code || null;
+    return { codigo, texto: textoMotivo(codigo) };
+  };
   try {
     const anyInv = inv as unknown as {
       payment_intent?: string | { id: string } | null;
@@ -65,22 +78,40 @@ async function motivoRechazo(inv: Stripe.Invoice): Promise<{ codigo: string | nu
       const last = anyInv.payments!.data![anyInv.payments!.data!.length - 1];
       piId = last?.payment?.payment_intent ?? last?.payment_intent ?? null;
     }
+
+    // Basil: nada en el payload → re-lee el invoice expandiendo el pago hasta el PaymentIntent.
+    if (!piId && inv.id) {
+      try {
+        const full = await getStripe().invoices.retrieve(inv.id, { expand: ["payments.data.payment.payment_intent"] });
+        const data = (full as unknown as { payments?: { data?: Array<{ payment?: { payment_intent?: unknown } }> } }).payments?.data ?? [];
+        for (const p of data) {
+          const pi = p?.payment?.payment_intent;
+          const hit = leerDePI(pi as Stripe.PaymentIntent | null);
+          if (hit) return hit;
+          if (typeof pi === "string" && !piId) piId = pi;
+        }
+      } catch {
+        // expand no soportado o sin permiso: cae al retrieve directo de abajo
+      }
+    }
+
     if (!piId) return { codigo: null, texto: null };
     const pi = await getStripe().paymentIntents.retrieve(piId);
-    const err = pi.last_payment_error;
-    if (!err) return { codigo: null, texto: null };
-    const codigo = err.decline_code || err.code || null;
-    const texto = (codigo && MOTIVOS[codigo]) || "no se pudo procesar el pago con tu tarjeta";
-    return { codigo, texto };
+    return leerDePI(pi) ?? { codigo: null, texto: null };
   } catch {
     return { codigo: null, texto: null };
   }
 }
 
-/** Marca y tipo de soporte del cobro, según el cliente emparejado y, si no hay, el monto. */
+// Señales en la descripción del cobro para decidir la marca cuando no hay cliente emparejado.
+const DESC_TRD = /marketing|pauta|campañ|campan|publicidad|\bads\b|anuncio|agencia|grabaci|contenido|edici[oó]n de video/i;
+const DESC_LEADTION = /leadtion|\bcrm\b|licencia|membres|soporte|reactivaci|agente ia|whats.?app api/i;
+
+/** Marca y tipo de soporte del cobro: 1) cliente emparejado; 2) palabras de la descripción; 3) monto; 4) Leadtion por defecto. */
 async function marcaDe(
   clienteId: number | null,
   monto: number,
+  desc: string,
   cfg: { leadtionMontos: string },
 ): Promise<{ categoria: "leadtion" | "agencia"; marca: "leadtion" | "trd"; conSoporte: boolean }> {
   if (clienteId) {
@@ -97,12 +128,16 @@ async function marcaDe(
       conSoporte: Number(c?.soporte ?? 0) > 0,
     };
   }
-  // Sin cliente: deduce por monto. Montos típicos de Leadtion (membresía/soporte) → Leadtion.
+  // Sin cliente: 2) por la descripción del cobro (más fiable que el monto).
+  const d = desc || "";
+  const esLeadtionDesc = DESC_LEADTION.test(d);
+  if (esLeadtionDesc) return { categoria: "leadtion", marca: "leadtion", conSoporte: false };
+  if (DESC_TRD.test(d)) return { categoria: "agencia", marca: "trd", conSoporte: false };
+  // 3) por monto (montos típicos de membresía/soporte Leadtion).
   const montosLt = cfg.leadtionMontos.split(",").map((s) => Number(s.trim())).filter((n) => n > 0);
-  const esLeadtion = montosLt.some((m) => Math.abs(m - monto) <= 1);
-  return esLeadtion
-    ? { categoria: "leadtion", marca: "leadtion", conSoporte: false }
-    : { categoria: "agencia", marca: "trd", conSoporte: false };
+  if (montosLt.some((m) => Math.abs(m - monto) <= 1)) return { categoria: "leadtion", marca: "leadtion", conSoporte: false };
+  // 4) por defecto Leadtion (marca dominante del negocio); Mauro puede recategorizar.
+  return { categoria: "leadtion", marca: "leadtion", conSoporte: false };
 }
 
 /**
@@ -239,7 +274,7 @@ export async function onInvoiceFallida(inv: Stripe.Invoice): Promise<number | nu
   const moneda = (inv.currency ?? "usd").toLowerCase();
   const hosted = inv.hosted_invoice_url ?? null;
   const concepto = desc || "Suscripción";
-  const { categoria, marca } = await marcaDe(clienteId, monto, cfg);
+  const { categoria, marca } = await marcaDe(clienteId, monto, desc, cfg);
   const motivo = await motivoRechazo(inv);
 
   // El contacto (correo/teléfono/nombre) se guarda DIRECTO de Stripe: es la fuente de
