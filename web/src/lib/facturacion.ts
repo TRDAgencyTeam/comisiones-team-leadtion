@@ -140,7 +140,12 @@ export async function asegurarRecurrentesDelMes(mes: string): Promise<number> {
        left join public.clientes c on c.id = f.cliente_id
        left join public.servicio_catalogo sc on sc.clave = f.servicio_clave
       where f.mes = $2 and f.recurrente = true and f.estado <> 'anulado'
-        and (c.id is null or c.estado_actual = 'activo')`,
+        and (c.id is null or c.estado_actual = 'activo')
+        and not exists (
+          select 1 from public.clientes cx
+           where f.cliente_id is null and cx.estado_actual <> 'activo'
+             and translate(lower(trim(cx.nombre)), 'áéíóúüñÁÉÍÓÚÜÑ', 'aeiouunAEIOUUN')
+               = translate(lower(trim(f.cliente_nombre)), 'áéíóúüñÁÉÍÓÚÜÑ', 'aeiouunAEIOUUN'))`,
     [primer, anterior],
   );
   return res.length ?? 0;

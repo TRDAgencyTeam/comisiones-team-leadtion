@@ -702,13 +702,24 @@ export async function confirmarCierre(formData: FormData) {
   const fechaCancelRaw = String(formData.get("fechaCancelacion") ?? "").trim();
   const fechaCancel = /^\d{4}-\d{2}-\d{2}$/.test(fechaCancelRaw) ? fechaCancelRaw : null;
 
+  // Datos de la factura que se cierra (para la cascada de cuotas).
+  const fRows = await consulta(
+    `select cliente_id, cliente_nombre, coalesce(en_cuotas,false) en_cuotas from public.factura_mensual where id=$1`,
+    [facturaId],
+  );
+  const fInfo = fRows[0] as Record<string, unknown> | undefined;
+  const esCuota = Boolean(fInfo?.en_cuotas);
+  let facturaAnulada = false;
+
   if (anularFactura) {
     await consulta(`update public.factura_mensual set estado='anulado', actualizado_en=now() where id=$1`, [facturaId]);
+    facturaAnulada = true;
   } else if (offItemIds.length) {
     await consulta(`delete from public.factura_item where id = any($1::int[]) and factura_id=$2`, [offItemIds, facturaId]);
     const rest = await consulta(`select concepto, monto from public.factura_item where factura_id=$1 order by orden, id`, [facturaId]);
     if (rest.length === 0) {
       await consulta(`update public.factura_mensual set estado='anulado', actualizado_en=now() where id=$1`, [facturaId]);
+      facturaAnulada = true;
     } else {
       const total = rest.reduce((s, r) => s + Number(r.monto), 0);
       const servicios = rest.map((r) => String(r.concepto)).join(" + ");
@@ -717,6 +728,23 @@ export async function confirmarCierre(formData: FormData) {
   }
   // Recalcula el egreso de tercerización (anulada → se quita; quedó con menos ítems → se ajusta).
   if (anularFactura || offItemIds.length) await sincronizarTercerizacionFactura(facturaId);
+
+  // CASCADA DE CUOTAS: anular una cuota como cierre cancela el RESTO del plan de ese
+  // cliente. Las cuotas son una factura pre-creada por cada mes, así que anular una sola
+  // no evita que reaparezcan las demás (caso Marta). Empareja por cliente_id o, si no lo
+  // tiene, por nombre (insensible a acentos). No toca las ya pagadas/anuladas.
+  if (esCuota && facturaAnulada) {
+    const cid = fInfo?.cliente_id != null ? Number(fInfo.cliente_id) : null;
+    const nombre = String(fInfo?.cliente_nombre ?? "");
+    await consulta(
+      `update public.factura_mensual set estado='anulado', actualizado_en=now()
+        where en_cuotas = true and id <> $1 and estado not in ('pagado','anulado')
+          and ( ($2::bigint is not null and cliente_id = $2)
+                or (cliente_id is null and translate(lower(trim(cliente_nombre)), 'áéíóúüñÁÉÍÓÚÜÑ','aeiouunAEIOUUN')
+                      = translate(lower(trim($3)), 'áéíóúüñÁÉÍÓÚÜÑ','aeiouunAEIOUUN')) )`,
+      [facturaId, cid, nombre],
+    );
+  }
 
   if (clienteId && ltRes !== "igual") {
     if (ltRes === "cancelar" || ltRes === "pausar") {
@@ -753,6 +781,23 @@ export async function confirmarCierre(formData: FormData) {
       await consulta(`insert into public.cliente_estado_historial (cliente_id, estado, motivo) values ($1,'activo',$2)`,
         [clienteId, motivo ?? (ltRes === "licencia" ? "Queda solo con licencia $69" : `Queda con plan de soporte $${valorMes}`)]);
     }
+
+    // CASCADA al cerrar: anula las facturas futuras no pagadas del cliente para que no
+    // reaparezca el mes siguiente (incluye CUOTAS, que son una factura pre-creada por mes).
+    //  - "cancelar": se va de todo → anula cualquier factura futura no pagada.
+    //  - licencia/soporte/pausar (mantiene Leadtion): la relación TRD termina → anula las
+    //    recurrentes y cuotas futuras (la cuenta Leadtion se gestiona en Membresías).
+    const desdeMes = `${mesHoyISO()}-01`;
+    const soloTrd = ltRes !== "cancelar";
+    await consulta(
+      `update public.factura_mensual
+          set estado='anulado', actualizado_en=now()
+        where cliente_id = $1 and mes >= $2::date
+          and estado not in ('pagado','anulado')
+          ${soloTrd ? "and (recurrente = true or en_cuotas = true)" : ""}`,
+      [clienteId, desdeMes],
+    );
+
     revalidatePath("/membresias/clientes");
     revalidatePath("/membresias/dashboard");
     revalidatePath(`/membresias/${clienteId}`);
