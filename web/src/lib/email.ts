@@ -161,6 +161,54 @@ export function plantillaCobroFallido(d: {
   return { subject, html };
 }
 
+/**
+ * Correo de REVISIÓN de pagos: distinto al recordatorio normal. Para clientes cuyos
+ * pagos vienen fallando desde hace meses (p. ej. desde octubre). Informa de forma
+ * profesional que se detectaron errores desde `desdeMes` y pide su intervención.
+ */
+export function plantillaRevisionPagos(d: {
+  nombre: string;
+  marca: MarcaCobro;
+  concepto: string;
+  monto: number;
+  moneda: string;
+  desdeMes: string;       // texto libre: "octubre", "octubre de 2025"…
+  hostedUrl: string | null;
+}): { subject: string; html: string } {
+  const primer = d.nombre.trim().split(/\s+/)[0] || d.nombre;
+  const montoTxt = d.monto > 0 ? usdCobro(d.monto, d.moneda) : null;
+  const esLeadtion = d.marca === "leadtion";
+  const marcaNombre = esLeadtion ? "Leadtion" : "TRD Agency";
+  const logo = esLeadtion ? LOGO_LEADTION : LOGO_EMAIL;
+  const elServicio = esLeadtion ? "tu servicio de Leadtion" : "tus servicios con TRD Agency";
+  const concepto = (d.concepto || "")
+    .replace(/^\s*\d+\s*[×x]\s*/i, "")
+    .replace(/\s*\(\s*at\s+\$?[\d.,]+\s*\/\s*\w+\s*\)\s*$/i, "")
+    .trim();
+  const refPago = [concepto || null, montoTxt ? `(${montoTxt} mensual)` : null].filter(Boolean).join(" ");
+
+  const subject = `Revisión de tu cuenta · pagos pendientes desde ${d.desdeMes} · ${marcaNombre}`;
+  const colorBtn = esLeadtion ? "#6d5ac0" : "#141320";
+  const boton = d.hostedUrl
+    ? `<div style="text-align:center;margin:24px 0">
+         <a href="${d.hostedUrl}" style="display:inline-block;background:${colorBtn};color:#fff;text-decoration:none;font-weight:700;padding:14px 28px;border-radius:10px;font-size:15px">Actualizar método de pago</a>
+       </div>
+       <p style="font-size:12px;color:#8a8a9a;text-align:center">Pago seguro gestionado por Stripe. No compartas este enlace.</p>`
+    : `<p style="font-size:14px;color:#586274">Para regularizar tu cuenta, por favor responde a este correo o escríbenos a <a href="mailto:${REPLY_TO}" style="color:#2e2a6e">${REPLY_TO}</a> y te acompañamos en el proceso.</p>`;
+
+  const html = `
+  <div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;color:#141922">
+    <img src="${logo}" alt="${marcaNombre}" height="38" style="height:38px;margin-bottom:14px" />
+    <p style="font-size:12px;letter-spacing:.4px;color:#9a9ab0;text-transform:uppercase;margin:0 0 10px">Revisión de pagos</p>
+    <p style="font-size:15px;line-height:1.6">Hola ${primer},</p>
+    <p style="font-size:15px;line-height:1.6">Al revisar tu cuenta, notamos que los pagos${refPago ? ` de <b>${refPago}</b>` : ""} presentan errores desde <b>${d.desdeMes}</b> y no se han podido procesar. Para poder mantener ${elServicio} y evitar inconvenientes con tu cuenta, necesitamos de tu intervención para regularizar los pagos pendientes.</p>
+    ${boton}
+    <p style="font-size:13px;color:#586274;margin-top:16px">Si ya realizaste el pago o consideras que se trata de un error, por favor escríbenos a <a href="mailto:${REPLY_TO}" style="color:#2e2a6e">${REPLY_TO}</a> y lo revisamos juntos.</p>
+    <p style="font-size:14px;margin-top:16px">Saludos,<br/><strong>Equipo ${marcaNombre}</strong></p>
+  </div>`;
+  return { subject, html };
+}
+
 export async function enviarEmail({ to, subject, html, replyTo, bcc }: CorreoParams): Promise<void> {
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.RESEND_FROM;

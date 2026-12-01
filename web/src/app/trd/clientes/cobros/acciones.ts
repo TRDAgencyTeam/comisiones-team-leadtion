@@ -5,7 +5,7 @@ import { consulta } from "@/lib/db";
 import { soloAdmin } from "@/lib/sesion";
 import { flash } from "@/lib/flash";
 import { dispararDunning } from "@/lib/dunning";
-import { enviarEmail, emailConfigurado, plantillaCobroFallido } from "@/lib/email";
+import { enviarEmail, emailConfigurado, plantillaCobroFallido, plantillaRevisionPagos } from "@/lib/email";
 
 const revalidar = () => {
   revalidatePath("/trd/clientes/cobros");
@@ -80,6 +80,67 @@ export async function enviarEjemplosCobro() {
     }
   }
   await flash(enviados ? `${enviados} ejemplos enviados a Contabilidad` : "No se pudo enviar");
+  revalidar();
+}
+
+/**
+ * Envía un correo de REVISIÓN de pagos (caso especial: pagos fallando desde hace meses)
+ * a un cliente, con copia a Contabilidad, y lo deja en seguimiento (pago_fallido activo).
+ */
+export async function enviarAvisoRevision(formData: FormData) {
+  await soloAdmin();
+  const nombre = String(formData.get("nombre") ?? "").trim();
+  const email = String(formData.get("email") ?? "").trim().toLowerCase();
+  const marca = String(formData.get("marca")) === "trd" ? "trd" : "leadtion";
+  const concepto = String(formData.get("concepto") ?? "").trim();
+  const monto = Number(formData.get("monto")) || 0;
+  const desdeMes = String(formData.get("desdeMes") ?? "").trim() || "los últimos meses";
+  const hostedUrl = String(formData.get("hostedUrl") ?? "").trim() || null;
+  const clienteId = formData.get("clienteId") ? Number(formData.get("clienteId")) : null;
+
+  if (!email) { await flash("Falta el correo del cliente"); return; }
+  if (!emailConfigurado()) { await flash("Correo no configurado"); return; }
+
+  const { subject, html } = plantillaRevisionPagos({
+    nombre: nombre || "cliente", marca, concepto, monto, moneda: "usd", desdeMes, hostedUrl,
+  });
+  const copia = process.env.DUNNING_EMAIL_COPIA || "contable@turincondigital.com";
+  let enviado = false;
+  try { await enviarEmail({ to: email, subject, html, bcc: copia }); enviado = true; } catch { /* sigue */ }
+
+  if (!enviado) { await flash("No se pudo enviar el correo"); return; }
+
+  // Deja seguimiento en Cobros fallidos (si ya hay uno para ese cliente/correo, lo actualiza).
+  const existe = await consulta(
+    `select id from public.pago_fallido
+      where estado = 'activo' and (lower(coalesce(email,'')) = $1 or ($2::bigint is not null and cliente_id = $2))
+      order by id desc limit 1`,
+    [email, clienteId],
+  );
+  if (existe.length) {
+    await consulta(
+      `update public.pago_fallido
+          set recordatorios = recordatorios + 1, ultimo_envio_email = now(),
+              motivo_texto = $2, actualizado_en = now()
+        where id = $1`,
+      [Number(existe[0]!.id), `pagos con error desde ${desdeMes}`],
+    );
+  } else {
+    const categoria = marca === "trd" ? "agencia" : "leadtion";
+    await consulta(
+      `insert into public.pago_fallido
+         (cliente_id, cliente_nombre, email, concepto, monto, moneda, marca, categoria,
+          estado, intentos, recordatorios, motivo_texto, hosted_url, primer_fallo, ultimo_fallo, ultimo_envio_email)
+       values ($1,$2,$3,$4,$5,'usd',$6,$7,'activo',1,1,$8,$9, now(), now(), now())`,
+      [clienteId, nombre || null, email, concepto || "Servicio", monto, marca, categoria, `pagos con error desde ${desdeMes}`, hostedUrl],
+    );
+  }
+  // Rellena el correo del cliente en la ficha, si estaba vacío (mejora el emparejado futuro).
+  if (clienteId) {
+    await consulta(`update public.clientes set email = coalesce(email, $2) where id = $1`, [clienteId, email]);
+  }
+
+  await flash("Aviso de revisión enviado y en seguimiento");
   revalidar();
 }
 

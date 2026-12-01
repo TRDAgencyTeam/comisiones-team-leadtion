@@ -112,3 +112,78 @@ export async function datosCustomer(customerId: string): Promise<{ email: string
   }
   return { email: null, nombre: null, telefono: null };
 }
+
+export interface SuscripcionStripe {
+  id: string;
+  customerId: string | null;
+  email: string | null;
+  nombre: string | null;
+  estado: string;          // active | past_due | unpaid | trialing | canceled | ...
+  montoMensualUsd: number;  // normalizado a mensual (año → /12)
+  moneda: string;
+  descripcion: string | null;
+  cancelAtPeriodEnd: boolean;
+}
+
+const intervaloAMes = (interval: string | undefined, count: number | undefined): number => {
+  const n = count && count > 0 ? count : 1;
+  if (interval === "year") return 1 / (12 * n);
+  if (interval === "week") return (52 / 12) / n;
+  if (interval === "day") return (365 / 12) / n;
+  return 1 / n; // month
+};
+
+/**
+ * Lista las suscripciones de Stripe para conciliar (solo lectura). Por defecto trae las
+ * que deberían estar facturando (active, past_due, unpaid, trialing, paused). Normaliza
+ * el monto a MENSUAL en la moneda de la suscripción.
+ */
+export async function listarSuscripciones(opts?: { estados?: string[]; limite?: number }): Promise<SuscripcionStripe[]> {
+  const estados = opts?.estados ?? ["active", "past_due", "unpaid", "trialing", "paused"];
+  const limite = opts?.limite ?? 100;
+  const s = getStripe();
+  const out: SuscripcionStripe[] = [];
+  for (const estado of estados) {
+    try {
+      let startingAfter: string | undefined;
+      for (let pagina = 0; pagina < 5; pagina++) { // tope de seguridad
+        const res = await s.subscriptions.list({
+          status: estado as Stripe.SubscriptionListParams.Status,
+          limit: Math.min(limite, 100),
+          expand: ["data.customer"],
+          ...(startingAfter ? { starting_after: startingAfter } : {}),
+        });
+        for (const sub of res.data) {
+          const cust = sub.customer;
+          const custObj = cust && typeof cust === "object" && !("deleted" in cust && cust.deleted) ? (cust as Stripe.Customer) : null;
+          let monto = 0;
+          let moneda = sub.currency ?? "usd";
+          for (const it of sub.items?.data ?? []) {
+            const price = it.price;
+            const unit = (price?.unit_amount ?? 0) / 100;
+            const qty = it.quantity ?? 1;
+            const factor = intervaloAMes(price?.recurring?.interval, price?.recurring?.interval_count ?? undefined);
+            monto += unit * qty * factor;
+            if (price?.currency) moneda = price.currency;
+          }
+          out.push({
+            id: sub.id,
+            customerId: typeof cust === "string" ? cust : (custObj?.id ?? null),
+            email: custObj?.email ?? null,
+            nombre: custObj?.name ?? null,
+            estado: sub.status,
+            montoMensualUsd: Math.round(monto * 100) / 100,
+            moneda,
+            descripcion: (sub.items?.data?.[0]?.price?.nickname) || (sub.description ?? null),
+            cancelAtPeriodEnd: Boolean(sub.cancel_at_period_end),
+          });
+        }
+        if (!res.has_more || res.data.length === 0) break;
+        startingAfter = res.data[res.data.length - 1]!.id;
+      }
+    } catch {
+      // si un estado falla, sigue con los demás
+    }
+  }
+  return out;
+}

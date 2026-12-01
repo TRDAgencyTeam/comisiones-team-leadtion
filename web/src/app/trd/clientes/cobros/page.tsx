@@ -1,7 +1,7 @@
 import { soloAdmin } from "@/lib/sesion";
 import { vistaCobrosFallidos, type CobroFallido } from "@/lib/cobros-fallidos";
 import { InfoTip } from "@/components/InfoTip";
-import { reenviarCobro, cerrarCobro, reactivarCobro, guardarConfigDunning, enviarEjemplosCobro } from "./acciones";
+import { reenviarCobro, cerrarCobro, reactivarCobro, guardarConfigDunning, enviarEjemplosCobro, enviarAvisoRevision } from "./acciones";
 
 export const metadata = { title: "Cobros fallidos" };
 export const dynamic = "force-dynamic";
@@ -122,6 +122,23 @@ export default async function CobrosFallidosPage() {
           </div>
         </>
       )}
+
+      <details className="cfb-config">
+        <summary>Enviar aviso de revisión a un cliente <InfoTip titulo="Aviso de revisión">Correo especial (distinto al recordatorio normal) para clientes cuyos pagos vienen fallando desde hace meses. Le informa que se detectaron errores desde el mes que indiques y le pide regularizar. Se envía con copia a Contabilidad y queda en seguimiento aquí.</InfoTip></summary>
+        <form action={enviarAvisoRevision} className="cfb-config-form">
+          <div className="cfb-field"><label>Nombre del cliente</label><input type="text" name="nombre" placeholder="Jaqueline Firvida" /></div>
+          <div className="cfb-field"><label>Correo</label><input type="email" name="email" placeholder="correo@cliente.com" required /></div>
+          <div className="cfb-field"><label>Marca</label>
+            <select name="marca" defaultValue="leadtion"><option value="leadtion">Leadtion</option><option value="trd">TRD Agency</option></select>
+          </div>
+          <div className="cfb-field"><label>Servicio / concepto</label><input type="text" name="concepto" placeholder="Leadtion Soporte Estándar + Licencia" /></div>
+          <div className="cfb-field"><label>Monto mensual (USD)</label><input type="number" name="monto" step="0.01" placeholder="87" /></div>
+          <div className="cfb-field"><label>Pagos con error desde</label><input type="text" name="desdeMes" placeholder="octubre" /></div>
+          <div className="cfb-field ancho"><label>Enlace de pago de Stripe (opcional)</label><input type="text" name="hostedUrl" placeholder="https://invoice.stripe.com/… (si lo tienes; si no, el correo pide contactar)" /></div>
+          <input type="hidden" name="clienteId" value="" />
+          <div className="cfb-config-foot"><button type="submit" className="cf-btn">Enviar aviso de revisión</button></div>
+        </form>
+      </details>
 
       <details className="cfb-config">
         <summary>Ajustes de avisos y reglas <InfoTip titulo="Cadencia">La cadencia real la marca Stripe: reintenta el cobro solo (~cada 2 días) y cada reintento manda un aviso. Aquí defines cuántos correos como máximo, en qué intento empieza el WhatsApp y cómo se distinguen las recargas de los cobros reales.</InfoTip></summary>
