@@ -5,6 +5,7 @@ import { consulta } from "@/lib/db";
 import { soloAdmin } from "@/lib/sesion";
 import { flash } from "@/lib/flash";
 import { dispararDunning } from "@/lib/dunning";
+import { enviarEmail, emailConfigurado, plantillaCobroFallido } from "@/lib/email";
 
 const revalidar = () => {
   revalidatePath("/trd/clientes/cobros");
@@ -49,6 +50,36 @@ export async function reactivarCobro(formData: FormData) {
     [id],
   );
   await flash("Seguimiento reactivado");
+  revalidar();
+}
+
+/**
+ * Envía los 6 correos de ejemplo (Leadtion y TRD · recordatorios 1/2/3) SOLO a
+ * Contabilidad, para revisar los textos sin tocar a ningún cliente. Asunto con [EJEMPLO].
+ */
+export async function enviarEjemplosCobro() {
+  await soloAdmin();
+  if (!emailConfigurado()) { await flash("Correo no configurado"); return; }
+  const destino = process.env.DUNNING_EMAIL_COPIA || "contable@turincondigital.com";
+  const ejemplos = [
+    { marca: "leadtion" as const, nombre: "Andrea", concepto: "Plan reactivación de base P2P - Leadtion CRM", monto: 197, motivo: "tu tarjeta no tiene fondos suficientes" },
+    { marca: "trd" as const, nombre: "Carlos", concepto: "Gestión de campañas de marketing", monto: 450, motivo: "tu tarjeta está vencida" },
+  ];
+  let enviados = 0;
+  for (const e of ejemplos) {
+    for (const nivel of [1, 2, 3] as const) {
+      const { subject, html } = plantillaCobroFallido({
+        nombre: e.nombre, marca: e.marca, nivel,
+        concepto: e.concepto, monto: e.monto, moneda: "usd",
+        hostedUrl: "https://leadtionteam.vercel.app", motivoTexto: e.motivo,
+      });
+      try {
+        await enviarEmail({ to: destino, subject: `[EJEMPLO] ${subject}`, html });
+        enviados++;
+      } catch { /* sigue con los demás */ }
+    }
+  }
+  await flash(enviados ? `${enviados} ejemplos enviados a Contabilidad` : "No se pudo enviar");
   revalidar();
 }
 

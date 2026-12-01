@@ -1,7 +1,7 @@
 import { soloAdmin } from "@/lib/sesion";
 import { vistaCobrosFallidos, type CobroFallido } from "@/lib/cobros-fallidos";
 import { InfoTip } from "@/components/InfoTip";
-import { reenviarCobro, cerrarCobro, reactivarCobro, guardarConfigDunning } from "./acciones";
+import { reenviarCobro, cerrarCobro, reactivarCobro, guardarConfigDunning, enviarEjemplosCobro } from "./acciones";
 
 export const metadata = { title: "Cobros fallidos" };
 export const dynamic = "force-dynamic";
@@ -73,6 +73,9 @@ export default async function CobrosFallidosPage() {
             <InfoTip titulo="Cobros fallidos">Cuando Stripe no logra cobrar una suscripción (tarjeta sin fondos, vencida…), el cliente recibe un correo amable con un enlace seguro de Stripe para actualizar su tarjeta. Al 3er intento también se le escribe por WhatsApp. Las recargas de GHL se ignoran. Nosotros nunca guardamos datos de tarjeta.</InfoTip>
           </h1>
         </div>
+        <form action={enviarEjemplosCobro}>
+          <button type="submit" className="cf-btn cf-btn-ghost">Enviar ejemplos a Contabilidad</button>
+        </form>
       </div>
 
       {!stripeConfigurado && <p className="alerta">Falta configurar <b>STRIPE_SECRET_KEY</b> en Vercel: hasta entonces no entran eventos de Stripe.</p>}
