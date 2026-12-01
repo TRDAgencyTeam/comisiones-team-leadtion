@@ -132,7 +132,7 @@ export default async function CobrosFallidosPage() {
             <select name="marca" defaultValue="leadtion"><option value="leadtion">Leadtion</option><option value="trd">TRD Agency</option></select>
           </div>
           <div className="cfb-field"><label>Servicio / concepto</label><input type="text" name="concepto" placeholder="Leadtion Soporte Estándar + Licencia" /></div>
-          <div className="cfb-field"><label>Monto mensual (USD)</label><input type="number" name="monto" step="0.01" placeholder="87" /></div>
+          <div className="cfb-field"><label>Monto pendiente / a regularizar (USD)</label><input type="number" name="monto" step="0.01" placeholder="174" /></div>
           <div className="cfb-field"><label>Pagos con error desde</label><input type="text" name="desdeMes" placeholder="octubre" /></div>
           <div className="cfb-field ancho"><label>Enlace de pago de Stripe (opcional)</label><input type="text" name="hostedUrl" placeholder="https://invoice.stripe.com/… (si lo tienes; si no, el correo pide contactar)" /></div>
           <input type="hidden" name="clienteId" value="" />

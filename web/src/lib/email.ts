@@ -185,13 +185,13 @@ export function plantillaRevisionPagos(d: {
     .replace(/^\s*\d+\s*[×x]\s*/i, "")
     .replace(/\s*\(\s*at\s+\$?[\d.,]+\s*\/\s*\w+\s*\)\s*$/i, "")
     .trim();
-  const refPago = [concepto || null, montoTxt ? `(${montoTxt} mensual)` : null].filter(Boolean).join(" ");
+  const refPago = concepto || null;
 
   const subject = `Revisión de tu cuenta · pagos pendientes desde ${d.desdeMes} · ${marcaNombre}`;
   const colorBtn = esLeadtion ? "#6d5ac0" : "#141320";
   const boton = d.hostedUrl
     ? `<div style="text-align:center;margin:24px 0">
-         <a href="${d.hostedUrl}" style="display:inline-block;background:${colorBtn};color:#fff;text-decoration:none;font-weight:700;padding:14px 28px;border-radius:10px;font-size:15px">Actualizar método de pago</a>
+         <a href="${d.hostedUrl}" style="display:inline-block;background:${colorBtn};color:#fff;text-decoration:none;font-weight:700;padding:14px 28px;border-radius:10px;font-size:15px">Pagar ahora</a>
        </div>
        <p style="font-size:12px;color:#8a8a9a;text-align:center">Pago seguro gestionado por Stripe. No compartas este enlace.</p>`
     : `<p style="font-size:14px;color:#586274">Para regularizar tu cuenta, por favor responde a este correo o escríbenos a <a href="mailto:${REPLY_TO}" style="color:#2e2a6e">${REPLY_TO}</a> y te acompañamos en el proceso.</p>`;
@@ -201,7 +201,7 @@ export function plantillaRevisionPagos(d: {
     <img src="${logo}" alt="${marcaNombre}" height="38" style="height:38px;margin-bottom:14px" />
     <p style="font-size:12px;letter-spacing:.4px;color:#9a9ab0;text-transform:uppercase;margin:0 0 10px">Revisión de pagos</p>
     <p style="font-size:15px;line-height:1.6">Hola ${primer},</p>
-    <p style="font-size:15px;line-height:1.6">Al revisar tu cuenta, notamos que los pagos${refPago ? ` de <b>${refPago}</b>` : ""} presentan errores desde <b>${d.desdeMes}</b> y no se han podido procesar. Para poder mantener ${elServicio} y evitar inconvenientes con tu cuenta, necesitamos de tu intervención para regularizar los pagos pendientes.</p>
+    <p style="font-size:15px;line-height:1.6">Al revisar tu cuenta, notamos que los pagos${refPago ? ` de <b>${refPago}</b>` : ""} presentan errores desde <b>${d.desdeMes}</b> y no se han podido procesar${montoTxt ? `, con un total pendiente de <b>${montoTxt}</b>` : ""}. Para poder mantener ${elServicio} y evitar inconvenientes con tu cuenta, necesitamos de tu intervención para regularizar los pagos pendientes.</p>
     ${boton}
     <p style="font-size:13px;color:#586274;margin-top:16px">Si ya realizaste el pago o consideras que se trata de un error, por favor escríbenos a <a href="mailto:${REPLY_TO}" style="color:#2e2a6e">${REPLY_TO}</a> y lo revisamos juntos.</p>
     <p style="font-size:14px;margin-top:16px">Saludos,<br/><strong>Equipo ${marcaNombre}</strong></p>
