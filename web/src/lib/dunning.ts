@@ -52,10 +52,14 @@ export async function dispararDunning(
   const cfg = await configDunning();
   if (!cfg.activo) return { email: false, whatsapp: false, motivo: "dunning desactivado" };
 
+  // Contacto DIRECTO de Stripe (pf.email / pf.telefono, guardados al fallar el cobro).
+  // Solo si Stripe no lo trajo se recurre a los datos de la plataforma como último respaldo.
   const rows = await consulta(
     `select pf.id, pf.concepto, pf.monto::float monto, pf.moneda, pf.intentos, pf.recordatorios,
             pf.hosted_url, pf.estado, pf.marca, pf.motivo_texto,
-            coalesce(c.nombre, pf.cliente_nombre) nombre, c.email, c.whatsapp,
+            coalesce(pf.cliente_nombre, c.nombre) nombre,
+            coalesce(pf.email, c.email) email,
+            coalesce(pf.telefono, c.whatsapp) whatsapp,
             coalesce(c.soporte_valor,0)::float soporte_valor
        from public.pago_fallido pf
        left join public.clientes c on c.id = pf.cliente_id

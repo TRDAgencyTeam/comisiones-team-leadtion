@@ -99,16 +99,16 @@ export async function emparejarCliente(datos: {
   return encontrado ?? { clienteId: null, clienteNombre: nombre };
 }
 
-/** Correo + nombre del customer de Stripe (para emparejar cuando el invoice no los trae). */
-export async function datosCustomer(customerId: string): Promise<{ email: string | null; nombre: string | null }> {
+/** Correo + nombre + teléfono del customer de Stripe (fuente de contacto para avisos). */
+export async function datosCustomer(customerId: string): Promise<{ email: string | null; nombre: string | null; telefono: string | null }> {
   try {
     const c = await getStripe().customers.retrieve(customerId);
     if (c && !("deleted" in c && c.deleted)) {
       const cust = c as Stripe.Customer;
-      return { email: cust.email ?? null, nombre: cust.name ?? null };
+      return { email: cust.email ?? null, nombre: cust.name ?? null, telefono: cust.phone ?? null };
     }
   } catch {
     // ignora: si no se puede leer, se empareja con lo que venga en el invoice
   }
-  return { email: null, nombre: null };
+  return { email: null, nombre: null, telefono: null };
 }

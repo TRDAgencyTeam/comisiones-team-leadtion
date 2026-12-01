@@ -67,7 +67,9 @@ const SELECT = `
          pf.moneda, pf.intentos, pf.recordatorios, pf.estado, pf.marca, pf.categoria,
          pf.motivo_texto, pf.motivo_codigo, pf.hosted_url,
          pf.primer_fallo, pf.ultimo_fallo, pf.ultimo_envio_email, pf.ultimo_envio_wa,
-         coalesce(c.nombre, pf.cliente_nombre) nombre, c.email, c.whatsapp
+         coalesce(pf.cliente_nombre, c.nombre) nombre,
+         coalesce(pf.email, c.email) email,
+         coalesce(pf.telefono, c.whatsapp) whatsapp
     from public.pago_fallido pf
     left join public.clientes c on c.id = pf.cliente_id`;
 

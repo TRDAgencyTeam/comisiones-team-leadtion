@@ -139,17 +139,20 @@ const subIdDe = (inv: Stripe.Invoice): string | null => {
   return typeof s === "string" ? s : (s?.id ?? null);
 };
 
-/** Datos de contacto/nombre del invoice (y si falta, del customer). */
-async function contactoDeInvoice(inv: Stripe.Invoice): Promise<{ email: string | null; nombre: string | null; customerId: string | null }> {
+/** Contacto DIRECTO de Stripe (correo, nombre, teléfono) del invoice y, si falta, del customer. */
+async function contactoDeInvoice(inv: Stripe.Invoice): Promise<{ email: string | null; nombre: string | null; telefono: string | null; customerId: string | null }> {
   const customerId = customerIdDe(inv);
   let email = inv.customer_email ?? null;
   let nombre = inv.customer_name ?? null;
-  if ((!email || !nombre) && customerId) {
+  let telefono = (inv.customer_phone as string | null) ?? null;
+  // Completa desde el customer lo que el invoice no traiga (siempre que haya algo que falte).
+  if ((!email || !nombre || !telefono) && customerId) {
     const d = await datosCustomer(customerId);
     email = email ?? d.email;
     nombre = nombre ?? d.nombre;
+    telefono = telefono ?? d.telefono;
   }
-  return { email, nombre, customerId };
+  return { email, nombre, telefono, customerId };
 }
 
 /**
@@ -230,7 +233,7 @@ export async function onInvoiceFallida(inv: Stripe.Invoice): Promise<number | nu
   // Recarga GHL (u otro cobro ambiguo ≤ tope): NO genera aviso.
   if (esRecarga(desc, monto, cfg)) return null;
 
-  const { email, nombre, customerId } = await contactoDeInvoice(inv);
+  const { email, nombre, telefono, customerId } = await contactoDeInvoice(inv);
   const { clienteId, clienteNombre } = await emparejarCliente({ customerId, email, nombre });
   const subId = subIdDe(inv);
   const moneda = (inv.currency ?? "usd").toLowerCase();
@@ -239,15 +242,20 @@ export async function onInvoiceFallida(inv: Stripe.Invoice): Promise<number | nu
   const { categoria, marca } = await marcaDe(clienteId, monto, cfg);
   const motivo = await motivoRechazo(inv);
 
+  // El contacto (correo/teléfono/nombre) se guarda DIRECTO de Stripe: es la fuente de
+  // verdad para enviar los avisos, sin depender de que el cliente tenga correo en la plataforma.
   const r = await consulta(
     `insert into public.pago_fallido
-       (cliente_id, cliente_nombre, stripe_invoice_id, stripe_subscription_id, concepto, monto, moneda,
+       (cliente_id, cliente_nombre, email, telefono, stripe_invoice_id, stripe_subscription_id, concepto, monto, moneda,
         hosted_url, estado, categoria, marca, descripcion, motivo_codigo, motivo_texto)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,'activo',$9,$10,$11,$12,$13)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'activo',$11,$12,$13,$14,$15)
      on conflict (stripe_invoice_id) do update
        set intentos = public.pago_fallido.intentos + 1,
            ultimo_fallo = now(),
            estado = 'activo',
+           email = coalesce(excluded.email, public.pago_fallido.email),
+           telefono = coalesce(excluded.telefono, public.pago_fallido.telefono),
+           cliente_nombre = coalesce(excluded.cliente_nombre, public.pago_fallido.cliente_nombre),
            hosted_url = coalesce(excluded.hosted_url, public.pago_fallido.hosted_url),
            cliente_id = coalesce(public.pago_fallido.cliente_id, excluded.cliente_id),
            categoria = excluded.categoria, marca = excluded.marca, descripcion = excluded.descripcion,
@@ -255,7 +263,7 @@ export async function onInvoiceFallida(inv: Stripe.Invoice): Promise<number | nu
            motivo_texto  = coalesce(excluded.motivo_texto,  public.pago_fallido.motivo_texto),
            actualizado_en = now()
      returning id`,
-    [clienteId, clienteNombre ?? nombre, invId, subId, concepto, monto, moneda,
+    [clienteId, clienteNombre ?? nombre, email, telefono, invId, subId, concepto, monto, moneda,
      hosted, categoria, marca, desc || null, motivo.codigo, motivo.texto],
   );
   return r.length ? Number(r[0]!.id) : null;
