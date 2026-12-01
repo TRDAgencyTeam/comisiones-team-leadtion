@@ -113,17 +113,23 @@ export function plantillaCobroFallido(d: {
     1: {
       etiqueta: "Recordatorio de pago",
       subject: `Recordatorio de pago · ${marcaNombre}`,
-      mensaje: `Te escribimos para informarte que no fue posible procesar el pago${refPago ? ` de <b>${refPago}</b>` : ""}. Para evitar cualquier interrupción en ${elServicio}, por favor actualiza tu método de pago en el siguiente enlace.`,
+      mensaje: esLeadtion
+        ? `Te escribimos para informarte que no fue posible procesar el pago${refPago ? ` de <b>${refPago}</b>` : ""}. Para evitar cualquier interrupción en ${elServicio}, por favor actualiza tu método de pago en el siguiente enlace.`
+        : `Te escribimos para informarte que no fue posible procesar el pago${refPago ? ` de <b>${refPago}</b>` : ""}. Para evitar cualquier interrupción en ${elServicio} —y la generación de intereses de mora por el pago pendiente—, por favor actualiza tu método de pago en el siguiente enlace.`,
     },
     2: {
       etiqueta: "Segundo recordatorio",
       subject: `Segundo recordatorio · pago pendiente · ${marcaNombre}`,
-      mensaje: `Queremos recordarte que aún no hemos podido procesar el pago${refPago ? ` de <b>${refPago}</b>` : ""}. Para evitar la suspensión de ${elServicio}, te pedimos actualizar tu método de pago a la mayor brevedad.`,
+      mensaje: esLeadtion
+        ? `Queremos recordarte que aún no hemos podido procesar el pago${refPago ? ` de <b>${refPago}</b>` : ""}. Para evitar la suspensión de ${elServicio}, te pedimos actualizar tu método de pago a la mayor brevedad.`
+        : `Queremos recordarte que aún no hemos podido procesar el pago${refPago ? ` de <b>${refPago}</b>` : ""}. Para evitar la suspensión de ${elServicio}, te pedimos actualizar tu método de pago a la mayor brevedad. Ten en cuenta que, de mantenerse el pago pendiente, se generarán intereses de mora que se sumarán al valor adeudado.`,
     },
     3: {
       etiqueta: "Último recordatorio",
       subject: `Último recordatorio · pago pendiente · ${marcaNombre}`,
-      mensaje: `Este es el último recordatorio sobre el pago pendiente${refPago ? ` de <b>${refPago}</b>` : ""}. Si no se regulariza en los próximos días, se suspenderá el acceso a ${elServicio}. Puedes actualizar tu método de pago en el siguiente enlace; si ya realizaste el pago o tienes algún inconveniente, por favor contáctanos.`,
+      mensaje: esLeadtion
+        ? `Este es el último recordatorio sobre el pago pendiente${refPago ? ` de <b>${refPago}</b>` : ""}. Si no se regulariza en los próximos días, se suspenderá el acceso a ${elServicio} y, de continuar sin pago, la cuenta podría desactivarse, con la consiguiente pérdida del proceso y de la información almacenada en ella. Queremos evitar que eso ocurra: puedes actualizar tu método de pago en el siguiente enlace. Si ya realizaste el pago o tienes algún inconveniente, por favor contáctanos.`
+        : `Este es el último recordatorio sobre el pago pendiente${refPago ? ` de <b>${refPago}</b>` : ""}. Si no se regulariza en los próximos días, se suspenderá el acceso a ${elServicio} y se aplicarán los intereses de mora correspondientes sobre el saldo pendiente. Para evitarlo, actualiza tu método de pago en el siguiente enlace. Si ya realizaste el pago o tienes algún inconveniente, por favor contáctanos.`,
     },
   };
   const nv = nivelTxt[d.nivel];
