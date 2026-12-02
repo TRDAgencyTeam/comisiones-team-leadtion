@@ -79,6 +79,7 @@ export async function cambiarEstadoCuenta(formData: FormData) {
     `update public.clientes
         set estado_actual = $2,
             fecha_cancelacion = case when $2='cancelado' then coalesce($3::date, fecha_cancelacion, current_date) else null end,
+            fecha_pausa = case when $2='pausado' then coalesce($3::date, fecha_pausa, current_date) else null end,
             motivo_estado = coalesce($4, motivo_estado),
             estado_actualizado_en = now()
       where id = $1`,

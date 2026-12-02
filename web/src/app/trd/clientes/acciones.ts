@@ -753,6 +753,7 @@ export async function confirmarCierre(formData: FormData) {
         `update public.clientes
             set estado_actual=$2, motivo_estado=$3,
                 fecha_cancelacion = case when $2='cancelado' then coalesce($4::date, current_date) else fecha_cancelacion end,
+                fecha_pausa = case when $2='pausado' then coalesce($4::date, current_date) else fecha_pausa end,
                 estado_actualizado_en=now()
           where id=$1`,
         [clienteId, estado, motivo, fechaCancel],
@@ -765,7 +766,7 @@ export async function confirmarCierre(formData: FormData) {
       await consulta(
         `update public.clientes
             set estado_actual='activo', es_agencia=false, incluye_crm_en_marketing=false,
-                valor_licencia_general=69,
+                valor_licencia_general=69, fecha_pausa=null,
                 soporte_valor = case when $2='soporte' then $3 else 0 end,
                 estado_actualizado_en=now()
           where id=$1`,

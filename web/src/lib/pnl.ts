@@ -136,8 +136,8 @@ async function fetchDatosLeadtion(): Promise<DatosLeadtion> {
     consulta(`select id, nombre, coalesce(es_agencia,false) es_agencia, coalesce(pago_unico,false) pago_unico,
                 coalesce(soporte_valor,0) sop, coalesce(valor_licencia_general,0) licgen,
                 to_char(fecha_activacion,'YYYY-MM') act, to_char(fecha_activacion,'YYYY-MM-DD') act_dia,
-                to_char(fecha_cancelacion,'YYYY-MM-DD') cancel
-                from public.clientes where estado_actual='activo' and es_leadtion`),
+                to_char(fecha_cancelacion,'YYYY-MM-DD') cancel, to_char(fecha_pausa,'YYYY-MM-DD') pausa
+                from public.clientes where estado_actual in ('activo','pausado') and es_leadtion`),
     consulta(`select cliente_id, tipo_servicio, to_char(mes_inicio,'YYYY-MM') mes_inicio, soporte_valor, precio_mes1, coalesce(cuotas_n,1) cuotas_n, cuotas_valores
                 from public.cliente_servicios`),
     consulta(`select cliente_id, valor, to_char(desde,'YYYY-MM') desde, to_char(hasta,'YYYY-MM') hasta from public.cliente_soportes`),
@@ -184,8 +184,10 @@ function clasificarCargosMes(d: DatosLeadtion, mes: string): LineaLeadtion[] {
     const nombre = String(c.nombre);
     const act = c.act ? String(c.act) : null;
     if (act != null && mes < act) continue; // aún no activo ese mes
-    // Cancelado antes del corte de este mes → no se cobra (ese mes queda en $0).
-    if (!cobraEsteMes(mes, (c.act_dia as string) ?? null, (c.cancel as string) ?? null)) continue;
+    // Cancelado o PAUSADO antes del corte de este mes → no se cobra (ese mes queda en $0).
+    // Fecha efectiva de baja = cancelación si está cancelado, o la fecha de pausa si está pausado.
+    const bajaIso = ((c.cancel as string) ?? (c.pausa as string)) ?? null;
+    if (!cobraEsteMes(mes, (c.act_dia as string) ?? null, bajaIso)) continue;
 
     // Pago único: el cliente cuenta como USUARIO Leadtion pero NO genera cobro mensual
     // (el ingreso entró una sola vez en su factura). El costo de API ($10) sí cuenta
@@ -266,7 +268,8 @@ export async function historialMensualCliente(clienteId: number): Promise<MesHis
   const [cRows, sRows, sopRows] = await Promise.all([
     consulta(`select id, nombre, coalesce(es_agencia,false) es_agencia, coalesce(soporte_valor,0) sop,
                 coalesce(valor_licencia_general,0) licgen, to_char(fecha_activacion,'YYYY-MM') act,
-                to_char(fecha_activacion,'YYYY-MM-DD') act_dia, to_char(fecha_cancelacion,'YYYY-MM-DD') cancel
+                to_char(fecha_activacion,'YYYY-MM-DD') act_dia, to_char(fecha_cancelacion,'YYYY-MM-DD') cancel,
+                to_char(fecha_pausa,'YYYY-MM-DD') pausa
                 from public.clientes where id=$1`, [clienteId]),
     consulta(`select cliente_id, tipo_servicio, to_char(mes_inicio,'YYYY-MM') mes_inicio, soporte_valor, precio_mes1, coalesce(cuotas_n,1) cuotas_n, cuotas_valores
                 from public.cliente_servicios where cliente_id=$1`, [clienteId]),
@@ -277,9 +280,10 @@ export async function historialMensualCliente(clienteId: number): Promise<MesHis
   const d: DatosLeadtion = { clientes: cRows as Record<string, unknown>[], servicios: sRows as Record<string, unknown>[], soportesDe: agruparSoportes(sopRows as Record<string, unknown>[]) };
   const act = String(cli.act).slice(0, 7);
   const hoy = mesHoyISO();
-  // Si está cancelado, el historial llega hasta el último mes COBRADO (corte-consciente):
-  // si canceló antes del corte de su mes de cancelación, ese mes no se cobra.
-  const ultimo = ultimoMesCobrado((cli.act_dia as string) ?? null, (cli.cancel as string) ?? null);
+  // Si está cancelado o PAUSADO, el historial llega hasta el último mes COBRADO
+  // (corte-consciente): si la baja fue antes del corte de ese mes, ese mes no se cobra.
+  const bajaIso = ((cli.cancel as string) ?? (cli.pausa as string)) ?? null;
+  const ultimo = ultimoMesCobrado((cli.act_dia as string) ?? null, bajaIso);
   const fin = ultimo && ultimo < hoy ? ultimo : hoy;
   const out: MesHistorialCliente[] = [];
   let mes = act, guard = 0;
