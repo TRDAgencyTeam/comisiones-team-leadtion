@@ -1,7 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { consulta, transaccion } from "@/lib/db";
-import { tasaUsdCop } from "@/lib/fx";
+import { tasaUsdCop, tasaDelMes } from "@/lib/fx";
 import { calcLLC, calcCOL } from "@/lib/facturacion-calc";
 import { primerDiaMes, mesActualISO } from "@/lib/facturacion";
 import { calcularPnL, proyeccionLeadtionMes } from "@/lib/pnl";
@@ -354,7 +354,7 @@ export async function resumenDelMes(mes: string): Promise<ResumenMes> {
   const primer = primerDiaMes(mes);
   const [facturas, fx, otros, egresos, cajaSnap] = await Promise.all([
     consulta(`select entidad, facturado, medio, iva_pct, estado, tasa, recurrente from public.factura_mensual where mes = $1`, [primer]),
-    tasaUsdCop(),
+    tasaDelMes(mes), // meses liquidados → tasa pactada fija; en curso → viva
     otrosIngresosDelMes(mes),
     egresosDelMes(mes),
     consulta(`select inversiones from public.caja_mensual where mes = $1`, [primer]),

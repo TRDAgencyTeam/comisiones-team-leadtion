@@ -1,5 +1,6 @@
 import "server-only";
 import { hoyISO } from "@/lib/fecha";
+import { consulta } from "@/lib/db";
 
 /**
  * Tasa USD→COP en vivo (para convertir la nómina y egresos). Se refresca en cada
@@ -39,4 +40,29 @@ export async function tasaUsdCop(): Promise<{ cop: number; fecha: string; enVivo
   // Si la API falla, usa el último valor conocido antes que el respaldo fijo.
   if (global._fxCache) return { cop: global._fxCache.cop, fecha: hoy, enVivo: true };
   return { cop: RESPALDO_COP, fecha: hoy, enVivo: false };
+}
+
+/**
+ * Tasa USD→COP PARA UN MES. Si ese mes ya fue liquidado (liquidación cerrada), usa la
+ * tasa PACTADA real de la sacada (`liquidacion.tasa_banco`) → valores FIJOS, no cambian.
+ * Si el mes no está liquidado (ej. el mes en curso), usa la tasa viva del día. Así el
+ * Resumen y la Facturación de meses cerrados quedan congelados a la tasa que se pactó.
+ */
+export async function tasaDelMes(
+  mes: string,
+): Promise<{ cop: number; fecha: string; enVivo: boolean; pactada: boolean }> {
+  const primer = `${mes.slice(0, 7)}-01`;
+  try {
+    const rows = await consulta(
+      `select tasa_banco from public.liquidacion
+        where mes = $1 and estado = 'cerrada' and tasa_banco is not null and tasa_banco > 0`,
+      [primer],
+    );
+    const tb = rows.length ? Number(rows[0]!.tasa_banco) : 0;
+    if (tb > 0) return { cop: tb, fecha: primer, enVivo: false, pactada: true };
+  } catch {
+    // si falla la consulta, cae a la tasa viva
+  }
+  const fx = await tasaUsdCop();
+  return { ...fx, pactada: false };
 }

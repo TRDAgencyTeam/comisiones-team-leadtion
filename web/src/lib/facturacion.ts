@@ -1,6 +1,6 @@
 import "server-only";
 import { consulta } from "@/lib/db";
-import { tasaUsdCop } from "@/lib/fx";
+import { tasaDelMes } from "@/lib/fx";
 import { calcLLC, calcCOL, lineasDesdeTexto, type LineaServicio } from "@/lib/facturacion-calc";
 import type { ServicioCatalogo } from "@/lib/catalogo-tipos";
 import { mesHoyISO } from "@/lib/fecha";
@@ -210,7 +210,7 @@ export async function vistaFacturacion(mes: string): Promise<VistaFacturacion> {
   const [rows, fx, leadtion, membresias] = await Promise.all([
     consulta(`select * from public.factura_mensual where mes = $1
               order by recurrente desc, (mrr is null), mrr, cliente_nombre`, [primer]),
-    tasaUsdCop(),
+    tasaDelMes(mes),
     serviciosLeadtionDelMes(mes),
     membresiasLeadtionDelMes(mes),
   ]);

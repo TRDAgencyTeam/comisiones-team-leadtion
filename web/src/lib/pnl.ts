@@ -1,6 +1,6 @@
 import "server-only";
 import { consulta } from "@/lib/db";
-import { tasaUsdCop } from "@/lib/fx";
+import { tasaDelMes } from "@/lib/fx";
 import { dashboardAfiliados } from "@/lib/afiliados";
 import { cargarResultados } from "@/lib/comisiones";
 import { calendarioServicio, parseCuotasValores, SERVICIO_LABEL, type TipoServicio } from "@/lib/servicios";
@@ -328,7 +328,7 @@ export async function calcularPnL(now = new Date()): Promise<PnL> {
   const finMes = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
 
   const [fx, lineasLead, apiRows, cfgRows, reselRows, activasRows, bonoRows, afil, cs] = await Promise.all([
-    tasaUsdCop(),
+    tasaDelMes(mes), // mes liquidado → tasa pactada fija; en curso → viva
     // Ingreso Leadtion del mes por cargo (licencias, soporte y servicios).
     proyeccionLeadtionMes(mes),
     // API: cada cuenta con WhatsApp nos cuesta $10. "incluida" = API dentro del $69;
