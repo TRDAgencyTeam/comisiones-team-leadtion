@@ -1,6 +1,7 @@
 import "server-only";
 import { consulta } from "@/lib/db";
 import { listarSuscripciones, stripeConfigurado } from "@/lib/stripe";
+import { cobrosPorCliente } from "@/lib/cobros";
 import { mesHoyISO } from "@/lib/fecha";
 
 /**
@@ -134,4 +135,96 @@ export async function vistaConciliacion(): Promise<VistaConciliacion> {
     resumen: { total: filas.length, ok: filas.length - alertas, alertas, montoStripeMensual },
     nota: subs.length >= 100 ? "Se listaron 100 suscripciones (puede haber más)." : undefined,
   };
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Vista CENTRADA EN LITHIUM (Leadtion): la lista de clientes activos de Leadtion y
+// su vínculo con Stripe. Alerta cuando un cliente Leadtion NO tiene suscripción
+// activa en Stripe (ni membresía ni licencia) — p. ej. Patricia, que pagó un servicio
+// en cuotas que ya terminó y debería pasar a membresía/soporte.
+// ──────────────────────────────────────────────────────────────────────────────
+
+const ESTADOS_ACTIVOS = new Set(["active", "trialing", "past_due"]);
+
+export type TipoLeadtion = "ok" | "sin_vincular" | "sin_sub_activa" | "monto";
+
+export interface FilaLeadtion {
+  clienteId: number;
+  nombre: string;
+  email: string | null;
+  stripeCustomerId: string | null;
+  cobroEsperado: number;      // lo que debería cobrar este mes según la plataforma
+  subMonto: number | null;    // monto mensual de su suscripción en Stripe
+  subEstado: string | null;
+  subDesc: string | null;
+  tipo: TipoLeadtion;
+  detalle: string;
+}
+
+export interface VistaConcLeadtion {
+  configurado: boolean;
+  filas: FilaLeadtion[];
+  resumen: { total: number; vinculados: number; sinVincular: number; sinSubActiva: number; montoStripe: number };
+}
+
+export async function vistaConciliacionLeadtion(): Promise<VistaConcLeadtion> {
+  const vacio = { total: 0, vinculados: 0, sinVincular: 0, sinSubActiva: 0, montoStripe: 0 };
+  if (!stripeConfigurado()) return { configurado: false, filas: [], resumen: vacio };
+
+  const clientes = await consulta(
+    `select id, nombre, lower(coalesce(email,'')) email, stripe_customer_id
+       from public.clientes
+      where es_leadtion and estado_actual = 'activo' and coalesce(es_agencia, false) = false
+      order by nombre`,
+  ) as Record<string, unknown>[];
+  const ids = clientes.map((c) => Number(c.id));
+
+  const [subs, matriz] = await Promise.all([listarSuscripciones(), cobrosPorCliente(ids, 0)]);
+
+  // Mejor suscripción por customer: prioriza activas; si hay varias activas, suma montos.
+  const subPorCustomer = new Map<string, { monto: number; estado: string; desc: string | null }>();
+  for (const s of subs) {
+    if (!s.customerId) continue;
+    const cur = subPorCustomer.get(s.customerId);
+    if (ESTADOS_ACTIVOS.has(s.estado)) {
+      if (!cur || !ESTADOS_ACTIVOS.has(cur.estado)) subPorCustomer.set(s.customerId, { monto: s.montoMensualUsd, estado: s.estado, desc: s.descripcion });
+      else subPorCustomer.set(s.customerId, { monto: money(cur.monto + s.montoMensualUsd), estado: cur.estado, desc: cur.desc });
+    } else if (!cur) {
+      subPorCustomer.set(s.customerId, { monto: s.montoMensualUsd, estado: s.estado, desc: s.descripcion });
+    }
+  }
+
+  const mes = mesHoyISO();
+  const filas: FilaLeadtion[] = clientes.map((c) => {
+    const id = Number(c.id);
+    const cid = c.stripe_customer_id ? String(c.stripe_customer_id) : null;
+    const celdas = matriz.porCliente.get(id) ?? [];
+    const celda = celdas.find((x) => x.mes === mes) ?? celdas[0];
+    const esperado = celda ? celda.valor : 0;
+    const sub = cid ? (subPorCustomer.get(cid) ?? null) : null;
+    const subActiva = !!sub && ESTADOS_ACTIVOS.has(sub.estado);
+
+    let tipo: TipoLeadtion = "ok";
+    let detalle = "Vinculado · suscripción activa en Stripe";
+    if (!cid) { tipo = "sin_vincular"; detalle = "Cliente Lithium sin vincular a Stripe"; }
+    else if (!subActiva) { tipo = "sin_sub_activa"; detalle = "Cliente Lithium SIN suscripción activa en Stripe (ni membresía ni licencia) — revisar"; }
+    else if (esperado > 0 && sub && Math.abs(sub.monto - esperado) > 1) {
+      tipo = "monto"; detalle = `Monto distinto: Stripe ${money(sub.monto)} vs esperado ${money(esperado)}`;
+    }
+
+    return {
+      clienteId: id, nombre: String(c.nombre), email: (c.email as string) || null, stripeCustomerId: cid,
+      cobroEsperado: esperado, subMonto: sub ? sub.monto : null, subEstado: sub ? sub.estado : null,
+      subDesc: sub ? sub.desc : null, tipo, detalle,
+    };
+  });
+
+  const resumen = {
+    total: filas.length,
+    vinculados: filas.filter((f) => f.stripeCustomerId).length,
+    sinVincular: filas.filter((f) => f.tipo === "sin_vincular").length,
+    sinSubActiva: filas.filter((f) => f.tipo === "sin_sub_activa").length,
+    montoStripe: money(filas.reduce((s, f) => s + (f.subEstado && ESTADOS_ACTIVOS.has(f.subEstado) ? (f.subMonto ?? 0) : 0), 0)),
+  };
+  return { configurado: true, filas, resumen };
 }

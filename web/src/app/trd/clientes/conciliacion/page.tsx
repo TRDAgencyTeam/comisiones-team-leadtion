@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { soloAdmin } from "@/lib/sesion";
-import { vistaConciliacion, type FilaConc, type TipoConc } from "@/lib/conciliacion";
+import { vistaConciliacionLeadtion, vistaConciliacion, type FilaLeadtion, type TipoLeadtion } from "@/lib/conciliacion";
 import { InfoTip } from "@/components/InfoTip";
+import { vincularStripeAuto, vincularManual } from "./acciones";
 
 export const metadata = { title: "Conciliación Stripe" };
 export const dynamic = "force-dynamic";
@@ -12,87 +13,100 @@ const ESTADO_STRIPE: Record<string, string> = {
   active: "Activa", past_due: "En mora", unpaid: "Sin pagar", trialing: "Prueba",
   paused: "Pausada", canceled: "Cancelada", incomplete: "Incompleta",
 };
-
-const TIPO_INFO: Record<TipoConc, { label: string; clase: string }> = {
+const TIPO_LT: Record<TipoLeadtion, { label: string; clase: string }> = {
   ok: { label: "OK", clase: "ok" },
-  sin_cliente: { label: "Sin vincular", clase: "warn" },
-  sin_factura: { label: "Sin factura", clase: "warn" },
+  sin_vincular: { label: "Sin vincular", clase: "warn" },
+  sin_sub_activa: { label: "⚠ Sin suscripción activa", clase: "bad" },
   monto: { label: "Monto distinto", clase: "warn" },
-  mora: { label: "En mora", clase: "bad" },
 };
 
-function Fila({ f }: { f: FilaConc }) {
-  const t = TIPO_INFO[f.tipo];
+function FilaLt({ f }: { f: FilaLeadtion }) {
+  const t = TIPO_LT[f.tipo];
   return (
-    <tr className={f.tipo !== "ok" ? `conc-${t.clase}` : ""}>
-      <td className="nom">
-        {f.clienteId ? <Link href={`/trd/clientes/cobros`} className="link-ver">{f.clienteNombre}</Link> : f.clienteNombre}
-        <small>{f.email ?? "sin correo"}</small>
+    <tr className={f.tipo === "sin_sub_activa" ? "conc-bad" : f.tipo !== "ok" ? "conc-warn" : ""}>
+      <td className="nom">{f.nombre}<small>{f.email ?? "sin correo"}</small></td>
+      <td className="r">{f.cobroEsperado > 0 ? usd(f.cobroEsperado) : "—"}</td>
+      <td>
+        {f.subMonto != null
+          ? <><span className={`conc-est est-${f.subEstado}`}>{ESTADO_STRIPE[f.subEstado ?? ""] ?? f.subEstado}</span> <b>{usd(f.subMonto)}</b></>
+          : f.stripeCustomerId ? <span className="cf-muted-num">sin suscripción</span> : <span className="cf-muted-num">—</span>}
+        {f.subDesc && <small className="conc-det">{f.subDesc}</small>}
       </td>
-      <td className="srv">{f.descripcion ?? "—"}</td>
-      <td><span className={`conc-est est-${f.estadoStripe}`}>{ESTADO_STRIPE[f.estadoStripe] ?? f.estadoStripe}</span></td>
-      <td className="r">{usd(f.montoStripe)}</td>
-      <td className="r">{f.montoInterno != null ? usd(f.montoInterno) : "—"}</td>
-      <td><span className={`conc-badge ${t.clase}`}>{t.label}</span><small className="conc-det">{f.detalle}</small></td>
+      <td>
+        <span className={`conc-badge ${t.clase}`}>{t.label}</span>
+        {f.tipo === "sin_vincular" && (
+          <form action={vincularManual} className="conc-link">
+            <input type="hidden" name="clienteId" value={f.clienteId} />
+            <input type="text" name="customerId" placeholder="cus_…" />
+            <button type="submit" className="cf-btn cf-btn-ghost">Vincular</button>
+          </form>
+        )}
+      </td>
     </tr>
   );
 }
 
 export default async function ConciliacionPage() {
   await soloAdmin();
-  const v = await vistaConciliacion();
+  const [lt, v] = await Promise.all([vistaConciliacionLeadtion(), vistaConciliacion()]);
+
+  // Suscripciones de Stripe que NO emparejaron con ningún cliente (para vincular a mano).
+  const subsSinCliente = v.filas.filter((f) => f.tipo === "sin_cliente");
 
   return (
     <main className="cf cfb">
       <div className="cf-top">
         <div>
-          <div className="cf-eyebrow">Módulo madre · Stripe</div>
+          <div className="cf-eyebrow">Módulo madre · Stripe · Lithium</div>
           <h1 className="cf-title">Conciliación Stripe
-            <InfoTip titulo="Conciliación">Compara las suscripciones que cobra Stripe con las facturas recurrentes de la plataforma (lado USA/LLC), y marca diferencias: cliente sin vincular, sin factura este mes, monto distinto, o en mora. Solo lectura — no cobra ni cambia nada.</InfoTip>
+            <InfoTip titulo="Conciliación Lithium">Lista de tus clientes activos de Lithium (Leadtion) y su vínculo con Stripe. Sirve para que cuadren los clientes y los valores (69/119/157…). Avisa cuando un cliente Lithium no tiene suscripción activa en Stripe (ni membresía ni licencia) — por ejemplo, alguien que pagó un servicio en cuotas que ya terminó y debería pasar a membresía.</InfoTip>
           </h1>
         </div>
+        <form action={vincularStripeAuto}>
+          <button type="submit" className="cf-btn">Vincular con Stripe automáticamente</button>
+        </form>
       </div>
 
-      {!v.configurado && <p className="alerta">Falta configurar <b>STRIPE_SECRET_KEY</b> en Vercel: sin eso no se puede leer Stripe.</p>}
-      {v.nota && <p className="cf-hint">{v.nota}</p>}
+      {!lt.configurado && <p className="alerta">Falta configurar <b>STRIPE_SECRET_KEY</b> en Vercel: sin eso no se puede leer Stripe.</p>}
 
-      {v.configurado && (
+      {lt.configurado && (
         <>
           <div className="cf-iva-strip cfb-strip" style={{ gridTemplateColumns: "repeat(4, 1fr)" }}>
-            <div><span>Suscripciones en Stripe</span><b>{v.resumen.total}</b></div>
-            <div><span>Cuadran</span><b>{v.resumen.ok}</b></div>
-            <div className={v.resumen.alertas ? "hl" : ""}><span>Con diferencias</span><b>{v.resumen.alertas}</b></div>
-            <div><span>Total mensual Stripe</span><b>{usd(v.resumen.montoStripeMensual)}</b></div>
+            <div><span>Clientes Lithium activos</span><b>{lt.resumen.total}</b></div>
+            <div><span>Vinculados a Stripe</span><b>{lt.resumen.vinculados}</b></div>
+            <div className={lt.resumen.sinSubActiva ? "hl" : ""}><span>⚠ Sin suscripción activa</span><b>{lt.resumen.sinSubActiva}</b></div>
+            <div><span>Total mensual en Stripe</span><b>{usd(lt.resumen.montoStripe)}</b></div>
           </div>
 
-          <div className="cf-sec-head"><h2>Suscripciones de Stripe <span className="count">{v.filas.length}</span></h2></div>
+          <div className="cf-sec-head"><h2>Clientes Lithium <span className="count">{lt.filas.length}</span></h2></div>
           <div className="cf-table-wrap">
             <table className="cf-table">
               <thead>
-                <tr><th>Cliente</th><th>Concepto (Stripe)</th><th>Estado</th><th className="r">Stripe/mes</th><th className="r">Plataforma</th><th>Diagnóstico</th></tr>
+                <tr><th>Cliente Lithium</th><th className="r">Cobro esperado/mes</th><th>Suscripción en Stripe</th><th>Diagnóstico</th></tr>
               </thead>
               <tbody>
-                {v.filas.map((f) => <Fila key={f.subId} f={f} />)}
-                {v.filas.length === 0 && <tr><td colSpan={6} className="cf-empty" style={{ padding: 24 }}>No hay suscripciones activas en Stripe.</td></tr>}
+                {lt.filas.map((f) => <FilaLt key={f.clienteId} f={f} />)}
+                {lt.filas.length === 0 && <tr><td colSpan={4} className="cf-empty" style={{ padding: 24 }}>No hay clientes Lithium activos.</td></tr>}
               </tbody>
             </table>
           </div>
 
-          {v.soloInterno.length > 0 && (
+          {subsSinCliente.length > 0 && (
             <>
-              <div className="cf-sec-head"><h2>Facturas de la plataforma sin suscripción en Stripe <span className="count">{v.soloInterno.length}</span>
-                <InfoTip titulo="Solo en la plataforma">Clientes recurrentes (USA) que se facturan este mes en la plataforma pero que no tienen una suscripción activa en Stripe. Pueden pagar por otro medio, o faltar de vincular / estar canceladas en Stripe.</InfoTip>
+              <div className="cf-sec-head"><h2>Suscripciones en Stripe sin cliente <span className="count">{subsSinCliente.length}</span>
+                <InfoTip titulo="Sin cliente">Suscripciones que cobra Stripe pero que no se pudieron emparejar con ningún cliente de la plataforma (ni por correo ni por nombre). Revisa si son clientes nuevos por crear, o productos de una sola vez.</InfoTip>
               </h2></div>
               <div className="cf-table-wrap">
                 <table className="cf-table" style={{ minWidth: 0 }}>
-                  <thead><tr><th>Cliente</th><th className="r">Plataforma/mes</th><th>Estado factura</th><th>Nota</th></tr></thead>
+                  <thead><tr><th>Nombre en Stripe</th><th>Correo</th><th>Concepto</th><th className="r">Stripe/mes</th><th>Estado</th></tr></thead>
                   <tbody>
-                    {v.soloInterno.map((s) => (
-                      <tr key={s.clienteId}>
+                    {subsSinCliente.map((s) => (
+                      <tr key={s.subId}>
                         <td className="nom">{s.clienteNombre}</td>
-                        <td className="r">{usd(s.montoInterno)}</td>
-                        <td><span className="cf-tag">{s.estadoFactura}</span></td>
-                        <td><span className={`conc-badge ${s.vinculado ? "warn" : ""}`}>{s.vinculado ? "¿cancelada en Stripe?" : "sin vincular a Stripe"}</span></td>
+                        <td>{s.email ?? "—"}</td>
+                        <td className="srv">{s.descripcion ?? "—"}</td>
+                        <td className="r">{usd(s.montoStripe)}</td>
+                        <td><span className={`conc-est est-${s.estadoStripe}`}>{ESTADO_STRIPE[s.estadoStripe] ?? s.estadoStripe}</span></td>
                       </tr>
                     ))}
                   </tbody>
@@ -102,7 +116,7 @@ export default async function ConciliacionPage() {
           )}
 
           <p className="cf-nota">
-            <b>Conciliación de solo lectura.</b> Compara el lado <b>USA/LLC</b> (Stripe, USD) con las facturas recurrentes de la plataforma. Colombia va por Bancolombia y no entra aquí. Para vincular un cliente con su cuenta de Stripe o enviar un cobro, usa <Link href="/trd/clientes/cobros">Cobros fallidos</Link>.
+            <b>"⚠ Sin suscripción activa"</b> = cliente Lithium que no tiene ninguna suscripción activa en Stripe (ni membresía ni licencia). Por ejemplo, alguien que pagó un servicio en cuotas (Agente IA) que ya terminó y debería pasar a membresía/soporte — entra y asígnale el plan. Los montos están en USD (lado USA/LLC); Colombia va por Bancolombia. Primero dale a <b>"Vincular con Stripe automáticamente"</b> para emparejar por correo/nombre.
           </p>
         </>
       )}

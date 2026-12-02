@@ -1946,3 +1946,6 @@ input[type="month"]::-webkit-calendar-picker-indicator { cursor: pointer; }
 .conc-est.est-past_due, .conc-est.est-unpaid { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
 .conc-warn { background: color-mix(in srgb, var(--pending) 5%, transparent); }
 .conc-bad { background: color-mix(in srgb, var(--danger) 6%, transparent); }
+.conc-link { display: inline-flex; gap: 5px; margin-top: 6px; }
+.conc-link input { padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font-size: 0.8rem; width: 130px; }
+.conc-link .cf-btn { padding: 5px 10px; font-size: 0.78rem; }
