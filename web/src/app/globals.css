@@ -1934,3 +1934,15 @@ input[type="month"]::-webkit-calendar-picker-indicator { cursor: pointer; }
 .cfb-switch input { width: 18px; height: 18px; }
 .cfb-config-foot { grid-column: 1 / -1; }
 @media (max-width: 760px) { .cfb-config-form { grid-template-columns: 1fr; } }
+
+/* === Conciliación Stripe === */
+.conc-badge { display: inline-block; font-size: 0.72rem; font-weight: 700; padding: 2px 9px; border-radius: 999px; white-space: nowrap; background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--muted); }
+.conc-badge.ok { color: var(--paid); background: color-mix(in srgb, var(--paid) 14%, transparent); }
+.conc-badge.warn { color: var(--pending); background: var(--pending-soft); }
+.conc-badge.bad { color: var(--danger); background: color-mix(in srgb, var(--danger) 16%, transparent); }
+.conc-det { display: block; font-size: 0.72rem; color: var(--muted); margin-top: 2px; max-width: 300px; }
+.conc-est { font-size: 0.74rem; font-weight: 700; padding: 2px 8px; border-radius: 8px; background: color-mix(in srgb, var(--text) 8%, transparent); }
+.conc-est.est-active, .conc-est.est-trialing { color: var(--paid); background: color-mix(in srgb, var(--paid) 13%, transparent); }
+.conc-est.est-past_due, .conc-est.est-unpaid { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.conc-warn { background: color-mix(in srgb, var(--pending) 5%, transparent); }
+.conc-bad { background: color-mix(in srgb, var(--danger) 6%, transparent); }

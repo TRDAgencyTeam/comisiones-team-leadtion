@@ -33,6 +33,7 @@ const NAV: Entrada[] = [
       { href: "/trd/liquidacion", label: "Liquidación mensual", ic: "⇄" },
       { href: "/trd/clientes/caja", label: "Caja", ic: "🏦" },
       { href: "/trd/clientes/cobros", label: "Cobros fallidos", ic: "💳" },
+      { href: "/trd/clientes/conciliacion", label: "Conciliación Stripe", ic: "⇌" },
     ],
   },
 ];
