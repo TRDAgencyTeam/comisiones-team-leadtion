@@ -34,9 +34,12 @@ export class FuentePostgres {
   constructor(private readonly consulta: ConsultaSQL) {}
 
   async cargarClientes(): Promise<Cliente[]> {
+    // Solo clientes de Leadtion (CS). Los de agencia / no-Leadtion (es_leadtion=false)
+    // NO comisionan: antes se colaban por tener solo fecha de activación.
     const rows = await this.consulta(
       `select id, nombre, fecha_activacion, estado_actual, fecha_cancelacion
-         from public.clientes`,
+         from public.clientes
+        where coalesce(es_leadtion, false) = true`,
     );
     return rows.map((r) => ({
       id: Number(r.id),
