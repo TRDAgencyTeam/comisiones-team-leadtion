@@ -57,9 +57,9 @@ export default async function ConciliacionPage() {
     <main className="cf cfb">
       <div className="cf-top">
         <div>
-          <div className="cf-eyebrow">Módulo madre · Stripe · Lithium</div>
+          <div className="cf-eyebrow">Módulo madre · Stripe · Leadtion</div>
           <h1 className="cf-title">Conciliación Stripe
-            <InfoTip titulo="Conciliación Lithium">Lista de tus clientes activos de Lithium (Leadtion) y su vínculo con Stripe. Sirve para que cuadren los clientes y los valores (69/119/157…). Avisa cuando un cliente Lithium no tiene suscripción activa en Stripe (ni membresía ni licencia) — por ejemplo, alguien que pagó un servicio en cuotas que ya terminó y debería pasar a membresía.</InfoTip>
+            <InfoTip titulo="Conciliación Leadtion">Lista de tus clientes activos de Leadtion (Leadtion) y su vínculo con Stripe. Sirve para que cuadren los clientes y los valores (69/119/157…). Avisa cuando un cliente Leadtion no tiene suscripción activa en Stripe (ni membresía ni licencia) — por ejemplo, alguien que pagó un servicio en cuotas que ya terminó y debería pasar a membresía.</InfoTip>
           </h1>
         </div>
         <form action={vincularStripeAuto}>
@@ -72,21 +72,21 @@ export default async function ConciliacionPage() {
       {lt.configurado && (
         <>
           <div className="cf-iva-strip cfb-strip" style={{ gridTemplateColumns: "repeat(4, 1fr)" }}>
-            <div><span>Clientes Lithium activos</span><b>{lt.resumen.total}</b></div>
+            <div><span>Clientes Leadtion activos</span><b>{lt.resumen.total}</b></div>
             <div><span>Vinculados a Stripe</span><b>{lt.resumen.vinculados}</b></div>
             <div className={lt.resumen.sinSubActiva ? "hl" : ""}><span>⚠ Sin suscripción activa</span><b>{lt.resumen.sinSubActiva}</b></div>
             <div><span>Total mensual en Stripe</span><b>{usd(lt.resumen.montoStripe)}</b></div>
           </div>
 
-          <div className="cf-sec-head"><h2>Clientes Lithium <span className="count">{lt.filas.length}</span></h2></div>
+          <div className="cf-sec-head"><h2>Clientes Leadtion <span className="count">{lt.filas.length}</span></h2></div>
           <div className="cf-table-wrap">
             <table className="cf-table">
               <thead>
-                <tr><th>Cliente Lithium</th><th className="r">Cobro esperado/mes</th><th>Suscripción en Stripe</th><th>Diagnóstico</th></tr>
+                <tr><th>Cliente Leadtion</th><th className="r">Cobro esperado/mes</th><th>Suscripción en Stripe</th><th>Diagnóstico</th></tr>
               </thead>
               <tbody>
                 {lt.filas.map((f) => <FilaLt key={f.clienteId} f={f} />)}
-                {lt.filas.length === 0 && <tr><td colSpan={4} className="cf-empty" style={{ padding: 24 }}>No hay clientes Lithium activos.</td></tr>}
+                {lt.filas.length === 0 && <tr><td colSpan={4} className="cf-empty" style={{ padding: 24 }}>No hay clientes Leadtion activos.</td></tr>}
               </tbody>
             </table>
           </div>
@@ -116,7 +116,7 @@ export default async function ConciliacionPage() {
           )}
 
           <p className="cf-nota">
-            <b>"⚠ Sin suscripción activa"</b> = cliente Lithium que no tiene ninguna suscripción activa en Stripe (ni membresía ni licencia). Por ejemplo, alguien que pagó un servicio en cuotas (Agente IA) que ya terminó y debería pasar a membresía/soporte — entra y asígnale el plan. Los montos están en USD (lado USA/LLC); Colombia va por Bancolombia. Primero dale a <b>"Vincular con Stripe automáticamente"</b> para emparejar por correo/nombre.
+            <b>"⚠ Sin suscripción activa"</b> = cliente Leadtion que no tiene ninguna suscripción activa en Stripe (ni membresía ni licencia). Por ejemplo, alguien que pagó un servicio en cuotas (Agente IA) que ya terminó y debería pasar a membresía/soporte — entra y asígnale el plan. Los montos están en USD (lado USA/LLC); Colombia va por Bancolombia. Primero dale a <b>"Vincular con Stripe automáticamente"</b> para emparejar por correo/nombre.
           </p>
         </>
       )}

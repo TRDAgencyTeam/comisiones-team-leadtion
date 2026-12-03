@@ -206,8 +206,8 @@ export async function vistaConciliacionLeadtion(): Promise<VistaConcLeadtion> {
 
     let tipo: TipoLeadtion = "ok";
     let detalle = "Vinculado · suscripción activa en Stripe";
-    if (!cid) { tipo = "sin_vincular"; detalle = "Cliente Lithium sin vincular a Stripe"; }
-    else if (!subActiva) { tipo = "sin_sub_activa"; detalle = "Cliente Lithium SIN suscripción activa en Stripe (ni membresía ni licencia) — revisar"; }
+    if (!cid) { tipo = "sin_vincular"; detalle = "Cliente Leadtion sin vincular a Stripe"; }
+    else if (!subActiva) { tipo = "sin_sub_activa"; detalle = "Cliente Leadtion SIN suscripción activa en Stripe (ni membresía ni licencia) — revisar"; }
     else if (esperado > 0 && sub && Math.abs(sub.monto - esperado) > 1) {
       tipo = "monto"; detalle = `Monto distinto: Stripe ${money(sub.monto)} vs esperado ${money(esperado)}`;
     }
