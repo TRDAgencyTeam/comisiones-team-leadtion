@@ -1,6 +1,6 @@
 import "server-only";
 import { consulta } from "@/lib/db";
-import { listarSuscripciones, stripeConfigurado, normalizarNombre } from "@/lib/stripe";
+import { listarSuscripciones, listarSchedulesProgramadas, stripeConfigurado, normalizarNombre } from "@/lib/stripe";
 import { cobrosPorCliente } from "@/lib/cobros";
 import { mesHoyISO } from "@/lib/fecha";
 
@@ -146,7 +146,7 @@ export async function vistaConciliacion(): Promise<VistaConciliacion> {
 
 const ESTADOS_ACTIVOS = new Set(["active", "trialing", "past_due"]);
 
-export type TipoLeadtion = "ok" | "sin_vincular" | "sin_sub_activa" | "monto" | "servicio";
+export type TipoLeadtion = "ok" | "sin_vincular" | "sin_sub_activa" | "monto" | "servicio" | "programada";
 
 export interface FilaLeadtion {
   clienteId: number;
@@ -213,14 +213,21 @@ export async function vistaConciliacionLeadtion(): Promise<VistaConcLeadtion> {
   ) as Record<string, unknown>[];
   const ids = clientes.map((c) => Number(c.id));
 
-  const [subs, matriz, cfgRows, todos, ignorados] = await Promise.all([
+  const [subs, progs, matriz, cfgRows, todos, ignorados] = await Promise.all([
     listarSuscripciones(),
+    listarSchedulesProgramadas(),
     cobrosPorCliente(ids, 0),
     consulta(`select coalesce(recarga_monto_max,15)::float rm, recarga_patron from public.config_dunning limit 1`),
     // TODOS los clientes (agencia incluidos) para saber qué customers de Stripe ya tienen dueño.
     consulta(`select id, coalesce(stripe_customer_id,'') scid, lower(coalesce(email,'')) email, nombre, estado_actual from public.clientes`),
     consulta(`select customer_id from public.stripe_ignorar`).catch(() => [] as Record<string, unknown>[]),
   ]);
+  // Memberships programadas (Stripe "Comienza el …") por customer.
+  const progPorCustomer = new Map<string, { monto: number | null; inicio: string | null; desc: string | null }>();
+  for (const p of progs) {
+    if (!p.customerId) continue;
+    if (!progPorCustomer.has(p.customerId)) progPorCustomer.set(p.customerId, { monto: p.montoMensualUsd, inicio: p.inicio, desc: p.descripcion });
+  }
   const recargaMax = cfgRows.length ? Number(cfgRows[0]!.rm) : 15;
   let recargaRe: RegExp | null = null;
   try { if (cfgRows[0]?.recarga_patron) recargaRe = new RegExp(String(cfgRows[0]!.recarga_patron), "i"); } catch { recargaRe = null; }
@@ -255,6 +262,7 @@ export async function vistaConciliacionLeadtion(): Promise<VistaConcLeadtion> {
     const celda = celdas.find((x) => x.mes === mes) ?? celdas[0];
     const esperado = celda ? celda.valor : 0;
     const agg = cid ? (aggPorCustomer.get(cid) ?? null) : null;
+    const prog = cid ? (progPorCustomer.get(cid) ?? null) : null;
     const membresia = agg?.membresia ?? 0;
     const servicio = agg?.servicio ?? 0;
 
@@ -267,6 +275,9 @@ export async function vistaConciliacionLeadtion(): Promise<VistaConcLeadtion> {
       }
     } else if (servicio > 0) {
       tipo = "servicio"; detalle = "Servicio/cuota activo en Stripe (aún no pasa a membresía recurrente)";
+    } else if (cid && prog) {
+      const ini = prog.inicio ? new Date(prog.inicio + "T00:00:00").toLocaleDateString("es-CO", { day: "2-digit", month: "short", year: "numeric" }) : "—";
+      tipo = "programada"; detalle = `Membresía programada en Stripe (inicia ${ini})${prog.monto ? ` · ${money(prog.monto)}/mes` : ""}`;
     } else {
       tipo = "sin_sub_activa"; detalle = "Cliente Leadtion SIN suscripción activa en Stripe (ni membresía ni licencia) — revisar";
     }
@@ -274,7 +285,8 @@ export async function vistaConciliacionLeadtion(): Promise<VistaConcLeadtion> {
     return {
       clienteId: id, nombre: String(c.nombre), email: (c.email as string) || null, stripeCustomerId: cid,
       cobroEsperado: esperado,
-      subMonto: membresia > 0 ? membresia : null, subEstado: agg?.estado || null, subDesc: agg?.desc ?? null,
+      subMonto: membresia > 0 ? membresia : (tipo === "programada" ? prog!.monto : null),
+      subEstado: tipo === "programada" ? "scheduled" : (agg?.estado || null), subDesc: agg?.desc ?? (tipo === "programada" ? prog!.desc : null),
       servicioMonto: servicio > 0 ? servicio : null, servicioDesc: agg?.servicioDesc ?? null,
       tipo, detalle,
     };

@@ -11,7 +11,7 @@ const usd = (n: number) => new Intl.NumberFormat("es-CO", { style: "currency", c
 
 const ESTADO_STRIPE: Record<string, string> = {
   active: "Activa", past_due: "En mora", unpaid: "Sin pagar", trialing: "Prueba",
-  paused: "Pausada", canceled: "Cancelada", incomplete: "Incompleta",
+  paused: "Pausada", canceled: "Cancelada", incomplete: "Incompleta", scheduled: "Programada",
 };
 const TIPO_LT: Record<TipoLeadtion, { label: string; clase: string }> = {
   ok: { label: "OK", clase: "ok" },
@@ -19,6 +19,7 @@ const TIPO_LT: Record<TipoLeadtion, { label: string; clase: string }> = {
   sin_sub_activa: { label: "⚠ Sin suscripción activa", clase: "bad" },
   monto: { label: "Monto distinto", clase: "warn" },
   servicio: { label: "Servicio/cuota activo", clase: "info" },
+  programada: { label: "Programada (aún no inicia)", clase: "info" },
 };
 
 function FilaLt({ f, candidatos }: { f: FilaLeadtion; candidatos: SubSinVincular[] }) {

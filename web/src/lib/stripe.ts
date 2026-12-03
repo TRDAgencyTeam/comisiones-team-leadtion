@@ -193,6 +193,66 @@ const intervaloAMes = (interval: string | undefined, count: number | undefined):
   return 1 / n; // month
 };
 
+/** Suscripción PROGRAMADA que aún no inicia (Stripe "Comienza el …" = subscription schedule). */
+export interface SchedulePendiente {
+  customerId: string | null;
+  email: string | null;
+  nombre: string | null;
+  montoMensualUsd: number | null; // null si no se pudo leer el precio
+  descripcion: string | null;
+  inicio: string | null;          // 'YYYY-MM-DD' de inicio de la primera fase
+}
+
+/**
+ * Lista las suscripciones PROGRAMADAS (subscription schedules en estado not_started):
+ * memberships que el cliente ya tiene creadas pero que empiezan en una fecha futura
+ * (p. ej. "Comienza el 13 dic 2026"). Stripe NO las devuelve en subscriptions.list, por
+ * eso había que leerlas aparte. Defensivo: si la API o el shape fallan, devuelve [].
+ */
+export async function listarSchedulesProgramadas(): Promise<SchedulePendiente[]> {
+  const s = getStripe();
+  const out: SchedulePendiente[] = [];
+  const leer = async (conPrecio: boolean) => {
+    let startingAfter: string | undefined;
+    for (let pagina = 0; pagina < 5; pagina++) {
+      const res = await s.subscriptionSchedules.list({
+        limit: 100,
+        expand: conPrecio ? ["data.customer", "data.phases.items.price"] : ["data.customer"],
+        ...(startingAfter ? { starting_after: startingAfter } : {}),
+      });
+      for (const sch of res.data) {
+        if (sch.status !== "not_started") continue;
+        const cust = sch.customer as unknown;
+        const custObj = cust && typeof cust === "object" && !("deleted" in (cust as object) && (cust as { deleted?: boolean }).deleted) ? (cust as Stripe.Customer) : null;
+        const phase = sch.phases?.[0];
+        let monto = 0; let leido = false; let desc: string | null = null;
+        for (const it of phase?.items ?? []) {
+          const price = (it as { price?: unknown }).price;
+          if (price && typeof price === "object") {
+            const p = price as Stripe.Price;
+            monto += ((p.unit_amount ?? 0) / 100) * ((it as { quantity?: number }).quantity ?? 1) * intervaloAMes(p.recurring?.interval, p.recurring?.interval_count ?? undefined);
+            desc = p.nickname || desc;
+            leido = true;
+          }
+        }
+        out.push({
+          customerId: typeof cust === "string" ? cust : (custObj?.id ?? null),
+          email: custObj?.email ?? null,
+          nombre: custObj?.name ?? null,
+          montoMensualUsd: leido ? Math.round(monto * 100) / 100 : null,
+          descripcion: desc,
+          inicio: phase?.start_date ? new Date(phase.start_date * 1000).toISOString().slice(0, 10) : null,
+        });
+      }
+      if (!res.has_more || res.data.length === 0) break;
+      startingAfter = res.data[res.data.length - 1]!.id;
+    }
+  };
+  try { await leer(true); }
+  catch { try { out.length = 0; await leer(false); } catch { /* sin schedules */ } }
+  return out;
+}
+
 /**
  * Lista las suscripciones de Stripe para conciliar (solo lectura). Por defecto trae las
  * que deberían estar facturando (active, past_due, unpaid, trialing, paused). Normaliza
