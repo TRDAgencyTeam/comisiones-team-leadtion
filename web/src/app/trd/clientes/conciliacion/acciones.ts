@@ -65,16 +65,52 @@ export async function vincularStripeAuto() {
   revalidatePath("/trd/clientes/conciliacion");
 }
 
-/** Vincula manualmente un cliente de la plataforma con un customer de Stripe (pegando el id). */
+/** Vincula manualmente un cliente de la plataforma con un customer de Stripe. */
 export async function vincularManual(formData: FormData) {
   await soloAdmin();
   const clienteId = Number(formData.get("clienteId"));
   const customerId = String(formData.get("customerId") ?? "").trim();
-  if (!Number.isFinite(clienteId) || !customerId.startsWith("cus_")) {
-    await flash("Pega un ID de Stripe válido (empieza con cus_)");
+  if (!Number.isFinite(clienteId) || clienteId <= 0 || !customerId.startsWith("cus_")) {
+    await flash("Elige la cuenta de Stripe (o pega un id que empiece con cus_)");
     return;
   }
   await consulta(`update public.clientes set stripe_customer_id = $2 where id = $1`, [clienteId, customerId]);
   await flash("Cliente vinculado a Stripe");
+  revalidatePath("/trd/clientes/conciliacion");
+}
+
+/**
+ * Vincula un customer de Stripe "sin cliente Leadtion" con un cliente EXISTENTE elegido
+ * del desplegable (sirve para clientes de agencia como Jhon Roa, que no salen en la
+ * tabla Leadtion). Guarda el stripe_customer_id en ese cliente.
+ */
+export async function vincularClienteExistente(formData: FormData) {
+  await soloAdmin();
+  const clienteId = Number(formData.get("clienteId"));
+  const customerId = String(formData.get("customerId") ?? "").trim();
+  if (!Number.isFinite(clienteId) || clienteId <= 0 || !customerId.startsWith("cus_")) {
+    await flash("Elige un cliente de la lista");
+    return;
+  }
+  await consulta(`update public.clientes set stripe_customer_id = $2 where id = $1`, [clienteId, customerId]);
+  await flash("Suscripción de Stripe vinculada al cliente");
+  revalidatePath("/trd/clientes/conciliacion");
+}
+
+/**
+ * Marca un customer de Stripe como "no es cliente Leadtion/TRD" (servicio aparte, p. ej.
+ * Rafael Aguilera) para que deje de aparecer en la lista de "sin cliente".
+ */
+export async function ignorarSub(formData: FormData) {
+  await soloAdmin();
+  const customerId = String(formData.get("customerId") ?? "").trim();
+  const nombre = String(formData.get("nombre") ?? "").trim() || null;
+  if (!customerId.startsWith("cus_")) { await flash("Cuenta de Stripe inválida"); return; }
+  await consulta(
+    `insert into public.stripe_ignorar (customer_id, nota) values ($1, $2)
+       on conflict (customer_id) do nothing`,
+    [customerId, nombre],
+  );
+  await flash("Suscripción marcada como ajena (ya no aparece aquí)");
   revalidatePath("/trd/clientes/conciliacion");
 }

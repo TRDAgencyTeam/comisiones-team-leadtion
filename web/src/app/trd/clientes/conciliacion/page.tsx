@@ -2,7 +2,7 @@ import Link from "next/link";
 import { soloAdmin } from "@/lib/sesion";
 import { vistaConciliacionLeadtion, type FilaLeadtion, type TipoLeadtion, type SubSinVincular } from "@/lib/conciliacion";
 import { InfoTip } from "@/components/InfoTip";
-import { vincularStripeAuto, vincularManual } from "./acciones";
+import { vincularStripeAuto, vincularManual, vincularClienteExistente, ignorarSub } from "./acciones";
 
 export const metadata = { title: "Conciliación Stripe" };
 export const dynamic = "force-dynamic";
@@ -106,7 +106,7 @@ export default async function ConciliacionPage() {
               </h2></div>
               <div className="cf-table-wrap">
                 <table className="cf-table" style={{ minWidth: 0 }}>
-                  <thead><tr><th>Nombre en Stripe</th><th>Concepto</th><th className="r">Monto/mes</th><th>Estado</th></tr></thead>
+                  <thead><tr><th>Nombre en Stripe</th><th>Concepto</th><th className="r">Monto/mes</th><th>Estado</th><th>Acción</th></tr></thead>
                   <tbody>
                     {subsSinCliente.map((s) => (
                       <tr key={s.customerId}>
@@ -114,6 +114,23 @@ export default async function ConciliacionPage() {
                         <td className="srv">{s.desc ?? "—"}</td>
                         <td className="r">{usd(s.monto)}</td>
                         <td><span className={`conc-est est-${s.estado}`}>{ESTADO_STRIPE[s.estado] ?? s.estado}</span></td>
+                        <td>
+                          <form action={vincularClienteExistente} className="conc-link">
+                            <input type="hidden" name="customerId" value={s.customerId} />
+                            <select name="clienteId" defaultValue="" className="conc-sel">
+                              <option value="" disabled>Vincular a cliente…</option>
+                              {lt.clientesParaVincular.map((c) => (
+                                <option key={c.id} value={c.id}>{c.nombre}</option>
+                              ))}
+                            </select>
+                            <button type="submit" className="cf-btn cf-btn-ghost">Vincular</button>
+                          </form>
+                          <form action={ignorarSub} className="conc-link">
+                            <input type="hidden" name="customerId" value={s.customerId} />
+                            <input type="hidden" name="nombre" value={s.nombre} />
+                            <button type="submit" className="cf-btn cf-btn-ghost">Ignorar (no es cliente)</button>
+                          </form>
+                        </td>
                       </tr>
                     ))}
                   </tbody>

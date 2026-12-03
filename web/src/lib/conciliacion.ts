@@ -176,6 +176,7 @@ export interface VistaConcLeadtion {
   configurado: boolean;
   filas: FilaLeadtion[];
   subsSinVincular: SubSinVincular[];
+  clientesParaVincular: { id: number; nombre: string }[]; // todos los activos, para el desplegable "sin cliente"
   resumen: { total: number; vinculados: number; sinVincular: number; sinSubActiva: number; montoStripe: number };
 }
 
@@ -202,7 +203,7 @@ function clasificarSub(desc: string | null, monto: number, recargaMax: number, r
 
 export async function vistaConciliacionLeadtion(): Promise<VistaConcLeadtion> {
   const vacio = { total: 0, vinculados: 0, sinVincular: 0, sinSubActiva: 0, montoStripe: 0 };
-  if (!stripeConfigurado()) return { configurado: false, filas: [], subsSinVincular: [], resumen: vacio };
+  if (!stripeConfigurado()) return { configurado: false, filas: [], subsSinVincular: [], clientesParaVincular: [], resumen: vacio };
 
   const clientes = await consulta(
     `select id, nombre, lower(coalesce(email,'')) email, stripe_customer_id
@@ -212,12 +213,13 @@ export async function vistaConciliacionLeadtion(): Promise<VistaConcLeadtion> {
   ) as Record<string, unknown>[];
   const ids = clientes.map((c) => Number(c.id));
 
-  const [subs, matriz, cfgRows, todos] = await Promise.all([
+  const [subs, matriz, cfgRows, todos, ignorados] = await Promise.all([
     listarSuscripciones(),
     cobrosPorCliente(ids, 0),
     consulta(`select coalesce(recarga_monto_max,15)::float rm, recarga_patron from public.config_dunning limit 1`),
     // TODOS los clientes (agencia incluidos) para saber qué customers de Stripe ya tienen dueño.
-    consulta(`select coalesce(stripe_customer_id,'') scid, lower(coalesce(email,'')) email, nombre from public.clientes`),
+    consulta(`select id, coalesce(stripe_customer_id,'') scid, lower(coalesce(email,'')) email, nombre, estado_actual from public.clientes`),
+    consulta(`select customer_id from public.stripe_ignorar`).catch(() => [] as Record<string, unknown>[]),
   ]);
   const recargaMax = cfgRows.length ? Number(cfgRows[0]!.rm) : 15;
   let recargaRe: RegExp | null = null;
@@ -291,11 +293,12 @@ export async function vistaConciliacionLeadtion(): Promise<VistaConcLeadtion> {
     const n = normalizarNombre(String(t.nombre ?? ""));
     if (n) nombreTodos.add(n);
   }
+  const ignoradosSet = new Set<string>((ignorados as Record<string, unknown>[]).map((r) => String(r.customer_id)));
   const emailSub = new Map<string, string>(); // customerId → email (de las suscripciones)
   for (const s of subs) if (s.customerId && s.email) emailSub.set(s.customerId, s.email.toLowerCase());
   const subsSinVincular: SubSinVincular[] = [];
   for (const [cid, a] of aggPorCustomer) {
-    if (usados.has(cid) || scidTodos.has(cid)) continue;
+    if (usados.has(cid) || scidTodos.has(cid) || ignoradosSet.has(cid)) continue;
     const em = emailSub.get(cid);
     if (em && emailTodos.has(em)) continue;
     const nn = normalizarNombre(a.nombre ?? "");
@@ -306,6 +309,11 @@ export async function vistaConciliacionLeadtion(): Promise<VistaConcLeadtion> {
   }
   subsSinVincular.sort((x, y) => x.nombre.localeCompare(y.nombre));
 
+  const clientesParaVincular = (todos as Record<string, unknown>[])
+    .filter((t) => String(t.estado_actual) !== "cancelado")
+    .map((t) => ({ id: Number(t.id), nombre: String(t.nombre) }))
+    .sort((a, b) => a.nombre.localeCompare(b.nombre));
+
   const resumen = {
     total: filas.length,
     vinculados: filas.filter((f) => f.stripeCustomerId).length,
@@ -313,5 +321,5 @@ export async function vistaConciliacionLeadtion(): Promise<VistaConcLeadtion> {
     sinSubActiva: filas.filter((f) => f.tipo === "sin_sub_activa").length,
     montoStripe: money(filas.reduce((s, f) => s + (f.subMonto ?? 0), 0)),
   };
-  return { configurado: true, filas, subsSinVincular, resumen };
+  return { configurado: true, filas, subsSinVincular, clientesParaVincular, resumen };
 }
