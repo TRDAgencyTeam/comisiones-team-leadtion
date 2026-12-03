@@ -163,6 +163,16 @@ export interface FilaLeadtion {
   detalle: string;
 }
 
+/** Cliente con API de WhatsApp REVENDIDA (se la vendemos ~$12; nos cuesta $10). */
+export interface RevendidaRow {
+  clienteId: number;
+  nombre: string;
+  esAgencia: boolean;
+  valorPlataforma: number;      // lo que la plataforma dice que le revendemos (api_valor, debería ser 12)
+  stripeRecarga: number | null; // recarga detectada en Stripe (si aparece como suscripción de recarga)
+  vinculado: boolean;
+}
+
 /** Customer de Stripe que no empareja con ningún cliente Leadtion (para el desplegable). */
 export interface SubSinVincular {
   customerId: string;
@@ -176,6 +186,7 @@ export interface VistaConcLeadtion {
   configurado: boolean;
   filas: FilaLeadtion[];
   subsSinVincular: SubSinVincular[];
+  revendidas: RevendidaRow[];
   clientesParaVincular: { id: number; nombre: string }[]; // todos los activos, para el desplegable "sin cliente"
   resumen: { total: number; vinculados: number; sinVincular: number; sinSubActiva: number; montoStripe: number };
 }
@@ -203,7 +214,7 @@ function clasificarSub(desc: string | null, monto: number, recargaMax: number, r
 
 export async function vistaConciliacionLeadtion(): Promise<VistaConcLeadtion> {
   const vacio = { total: 0, vinculados: 0, sinVincular: 0, sinSubActiva: 0, montoStripe: 0 };
-  if (!stripeConfigurado()) return { configurado: false, filas: [], subsSinVincular: [], clientesParaVincular: [], resumen: vacio };
+  if (!stripeConfigurado()) return { configurado: false, filas: [], subsSinVincular: [], revendidas: [], clientesParaVincular: [], resumen: vacio };
 
   const clientes = await consulta(
     `select id, nombre, lower(coalesce(email,'')) email, stripe_customer_id
@@ -236,10 +247,14 @@ export async function vistaConciliacionLeadtion(): Promise<VistaConcLeadtion> {
   // Las RECARGAS (API WhatsApp) se ignoran por completo: ni se suman ni se muestran.
   interface Agg { membresia: number; servicio: number; estado: string; desc: string | null; servicioDesc: string | null; nombre: string | null }
   const aggPorCustomer = new Map<string, Agg>();
+  const recargaPorCustomer = new Map<string, number>(); // recarga API WhatsApp detectada en Stripe
   for (const s of subs) {
     if (!s.customerId) continue;
     const clase = clasificarSub(s.descripcion, s.montoMensualUsd, recargaMax, recargaRe);
-    if (clase === "recarga") continue;
+    if (clase === "recarga") {
+      if (ESTADOS_ACTIVOS.has(s.estado)) recargaPorCustomer.set(s.customerId, money((recargaPorCustomer.get(s.customerId) ?? 0) + s.montoMensualUsd));
+      continue;
+    }
     const activa = ESTADOS_ACTIVOS.has(s.estado);
     const cur = aggPorCustomer.get(s.customerId) ?? { membresia: 0, servicio: 0, estado: "", desc: null, servicioDesc: null, nombre: s.nombre };
     if (!cur.nombre && s.nombre) cur.nombre = s.nombre;
@@ -326,6 +341,25 @@ export async function vistaConciliacionLeadtion(): Promise<VistaConcLeadtion> {
     .map((t) => ({ id: Number(t.id), nombre: String(t.nombre) }))
     .sort((a, b) => a.nombre.localeCompare(b.nombre));
 
+  // Cuentas con API de WhatsApp REVENDIDA (api_estado='vendida'), activas. Correlaciona
+  // el valor de la plataforma (debería ser $12) con la recarga detectada en Stripe.
+  const scidDe = new Map<number, string>();
+  for (const t of todos as Record<string, unknown>[]) if (t.scid) scidDe.set(Number(t.id), String(t.scid));
+  const revRows = await consulta(
+    `select id, nombre, coalesce(es_agencia,false) ag, coalesce(api_valor,0)::float api_valor
+       from public.clientes where api_estado='vendida' and estado_actual='activo' order by nombre`,
+  ) as Record<string, unknown>[];
+  const revendidas: RevendidaRow[] = revRows.map((r) => {
+    const id = Number(r.id);
+    const cid = scidDe.get(id);
+    return {
+      clienteId: id, nombre: String(r.nombre), esAgencia: Boolean(r.ag),
+      valorPlataforma: Number(r.api_valor),
+      stripeRecarga: cid ? (recargaPorCustomer.get(cid) ?? null) : null,
+      vinculado: !!cid,
+    };
+  });
+
   const resumen = {
     total: filas.length,
     vinculados: filas.filter((f) => f.stripeCustomerId).length,
@@ -333,5 +367,5 @@ export async function vistaConciliacionLeadtion(): Promise<VistaConcLeadtion> {
     sinSubActiva: filas.filter((f) => f.tipo === "sin_sub_activa").length,
     montoStripe: money(filas.reduce((s, f) => s + (f.subMonto ?? 0), 0)),
   };
-  return { configurado: true, filas, subsSinVincular, clientesParaVincular, resumen };
+  return { configurado: true, filas, subsSinVincular, revendidas, clientesParaVincular, resumen };
 }

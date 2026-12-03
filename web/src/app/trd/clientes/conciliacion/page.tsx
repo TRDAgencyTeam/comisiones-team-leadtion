@@ -140,8 +140,28 @@ export default async function ConciliacionPage() {
             </>
           )}
 
+          <div className="cf-sec-head"><h2>Cuentas revendidas · API WhatsApp <span className="count">{lt.revendidas.length}</span>
+            <InfoTip titulo="API revendida">Clientes a los que les revendemos la API de WhatsApp (nos cuesta ~$10, se la vendemos a $12 → ganamos ~$2). Muestra el valor que dice la plataforma y, si se detecta, la recarga en Stripe. La recarga NO se suma a la membresía.</InfoTip>
+          </h2></div>
+          <div className="cf-table-wrap">
+            <table className="cf-table" style={{ minWidth: 0 }}>
+              <thead><tr><th>Cliente</th><th className="r">Revendida (plataforma)</th><th className="r">Recarga en Stripe</th><th>Vínculo</th></tr></thead>
+              <tbody>
+                {lt.revendidas.map((r) => (
+                  <tr key={r.clienteId} className={r.valorPlataforma !== 12 ? "conc-warn" : ""}>
+                    <td className="nom">{r.nombre}{r.esAgencia && <small>agencia</small>}</td>
+                    <td className="r"><b>{usd(r.valorPlataforma)}</b></td>
+                    <td className="r">{r.stripeRecarga != null ? usd(r.stripeRecarga) : <span className="cf-muted-num">—</span>}</td>
+                    <td>{r.vinculado ? <span className="conc-badge ok">Vinculado</span> : <span className="conc-badge warn">Sin vincular</span>}</td>
+                  </tr>
+                ))}
+                {lt.revendidas.length === 0 && <tr><td colSpan={4} className="cf-empty" style={{ padding: 16 }}>Ninguna cuenta con API revendida activa.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+
           <p className="cf-nota">
-            <b>"⚠ Sin suscripción activa"</b> = cliente Leadtion que no tiene ninguna suscripción activa en Stripe (ni membresía ni licencia). Por ejemplo, alguien que pagó un servicio en cuotas (Agente IA) que ya terminó y debería pasar a membresía/soporte — entra y asígnale el plan. Los montos están en USD (lado USA/LLC); Colombia va por Bancolombia. Primero dale a <b>"Vincular con Stripe automáticamente"</b> para emparejar por correo/nombre.
+            <b>"⚠ Sin suscripción activa"</b> = cliente Leadtion que no tiene ninguna suscripción activa en Stripe (ni membresía ni licencia). <b>"Programada"</b> = la membresía ya existe pero empieza en una fecha futura. La <b>recarga de API</b> ($10–$12) nunca se suma a la membresía: se concilia aparte en "Cuentas revendidas". Los montos están en USD (lado USA/LLC); Colombia va por Bancolombia.
           </p>
         </>
       )}
