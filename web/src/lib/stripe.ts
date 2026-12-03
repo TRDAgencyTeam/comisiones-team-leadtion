@@ -99,6 +99,66 @@ export async function emparejarCliente(datos: {
   return encontrado ?? { clienteId: null, clienteNombre: nombre };
 }
 
+// ──────────────────────────────────────────────────────────────────────────────
+// Normalización de nombres para emparejar Stripe ↔ plataforma.
+// Los customers de Stripe suelen venir como "Nombre Apellido Real Estate LLC",
+// "Camia LLC", "BMGH Services", etc. Quitamos sufijos corporativos, acentos y
+// colapsamos b/v (typos comunes: Sandobal/Sandoval) para comparar por palabras.
+// ──────────────────────────────────────────────────────────────────────────────
+
+const SUFIJOS_CORP = /\b(llc|inc|incorporated|corp|corporation|co|ltd|ltda|sas|sa|pllc|pa|realty|realtor|realtors|real\s*estate|properties|property|propiedades|services|service|group|grupo|team|agency|agencia|investments|investment|enterprises|enterprise|holdings|solutions|consulting|marketing|digital|international|usa|llc\.?)\b/g;
+
+/** Nombre normalizado: minúsculas, sin acentos, sin sufijos corporativos, b→v. */
+export function normalizarNombre(s: string | null | undefined): string {
+  return (s ?? "")
+    .toLowerCase()
+    .normalize("NFD").replace(/[̀-ͯ]/g, "")  // quita acentos
+    .replace(/[.,&/()\-_]/g, " ")
+    .replace(SUFIJOS_CORP, " ")
+    .replace(/\bb\b/g, "v").replace(/b/g, "v")          // colapsa b→v (Sandobal=Sandoval)
+    .replace(/[^a-z0-9 ]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Palabras significativas del nombre (>=3 letras), para match por intersección. */
+export function tokensNombre(s: string | null | undefined): Set<string> {
+  return new Set(normalizarNombre(s).split(" ").filter((t) => t.length >= 3));
+}
+
+/**
+ * Elige el mejor cliente para un nombre de Stripe entre una lista de candidatos.
+ * Confiado (devuelve match) cuando: el nombre normalizado coincide exacto, o
+ * comparten >=2 palabras significativas — y ese match es ÚNICO (si empatan varios,
+ * devuelve null para que se resuelva a mano y no enlazar mal).
+ */
+export function mejorCliente(
+  nombreStripe: string | null | undefined,
+  candidatos: { id: number; nombre: string }[],
+): { id: number; nombre: string } | null {
+  const norm = normalizarNombre(nombreStripe);
+  if (!norm) return null;
+  const toks = tokensNombre(nombreStripe);
+  let mejor: { id: number; nombre: string } | null = null;
+  let mejorPuntaje = 0;
+  let empate = false;
+  for (const c of candidatos) {
+    const cNorm = normalizarNombre(c.nombre);
+    let puntaje = 0;
+    if (cNorm && cNorm === norm) puntaje = 100;
+    else {
+      const cToks = tokensNombre(c.nombre);
+      let comunes = 0;
+      for (const t of toks) if (cToks.has(t)) comunes++;
+      if (comunes >= 2) puntaje = 10 + comunes;
+    }
+    if (puntaje === 0) continue;
+    if (puntaje > mejorPuntaje) { mejorPuntaje = puntaje; mejor = { id: c.id, nombre: c.nombre }; empate = false; }
+    else if (puntaje === mejorPuntaje) empate = true;
+  }
+  return mejor && !empate ? mejor : null;
+}
+
 /** Correo + nombre + teléfono del customer de Stripe (fuente de contacto para avisos). */
 export async function datosCustomer(customerId: string): Promise<{ email: string | null; nombre: string | null; telefono: string | null }> {
   try {

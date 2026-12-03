@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { soloAdmin } from "@/lib/sesion";
-import { vistaConciliacionLeadtion, vistaConciliacion, type FilaLeadtion, type TipoLeadtion } from "@/lib/conciliacion";
+import { vistaConciliacionLeadtion, type FilaLeadtion, type TipoLeadtion, type SubSinVincular } from "@/lib/conciliacion";
 import { InfoTip } from "@/components/InfoTip";
 import { vincularStripeAuto, vincularManual } from "./acciones";
 
@@ -18,26 +18,36 @@ const TIPO_LT: Record<TipoLeadtion, { label: string; clase: string }> = {
   sin_vincular: { label: "Sin vincular", clase: "warn" },
   sin_sub_activa: { label: "⚠ Sin suscripción activa", clase: "bad" },
   monto: { label: "Monto distinto", clase: "warn" },
+  servicio: { label: "Servicio/cuota activo", clase: "info" },
 };
 
-function FilaLt({ f }: { f: FilaLeadtion }) {
+function FilaLt({ f, candidatos }: { f: FilaLeadtion; candidatos: SubSinVincular[] }) {
   const t = TIPO_LT[f.tipo];
+  const claseFila = f.tipo === "sin_sub_activa" ? "conc-bad" : (f.tipo === "sin_vincular" || f.tipo === "monto") ? "conc-warn" : "";
   return (
-    <tr className={f.tipo === "sin_sub_activa" ? "conc-bad" : f.tipo !== "ok" ? "conc-warn" : ""}>
+    <tr className={claseFila}>
       <td className="nom">{f.nombre}<small>{f.email ?? "sin correo"}</small></td>
       <td className="r">{f.cobroEsperado > 0 ? usd(f.cobroEsperado) : "—"}</td>
       <td>
         {f.subMonto != null
           ? <><span className={`conc-est est-${f.subEstado}`}>{ESTADO_STRIPE[f.subEstado ?? ""] ?? f.subEstado}</span> <b>{usd(f.subMonto)}</b></>
-          : f.stripeCustomerId ? <span className="cf-muted-num">sin suscripción</span> : <span className="cf-muted-num">—</span>}
+          : f.servicioMonto != null
+            ? <span className="cf-muted-num">— (cuota)</span>
+            : f.stripeCustomerId ? <span className="cf-muted-num">sin membresía</span> : <span className="cf-muted-num">—</span>}
         {f.subDesc && <small className="conc-det">{f.subDesc}</small>}
+        {f.servicioMonto != null && <small className="conc-det">+ cuota/servicio {usd(f.servicioMonto)}{f.servicioDesc ? ` · ${f.servicioDesc}` : ""}</small>}
       </td>
       <td>
         <span className={`conc-badge ${t.clase}`}>{t.label}</span>
         {f.tipo === "sin_vincular" && (
           <form action={vincularManual} className="conc-link">
             <input type="hidden" name="clienteId" value={f.clienteId} />
-            <input type="text" name="customerId" placeholder="cus_…" />
+            <select name="customerId" defaultValue="" className="conc-sel">
+              <option value="" disabled>Elegir cuenta de Stripe…</option>
+              {candidatos.map((c) => (
+                <option key={c.customerId} value={c.customerId}>{c.nombre} · {usd(c.monto)}{c.estado !== "active" ? ` · ${ESTADO_STRIPE[c.estado] ?? c.estado}` : ""}</option>
+              ))}
+            </select>
             <button type="submit" className="cf-btn cf-btn-ghost">Vincular</button>
           </form>
         )}
@@ -48,10 +58,8 @@ function FilaLt({ f }: { f: FilaLeadtion }) {
 
 export default async function ConciliacionPage() {
   await soloAdmin();
-  const [lt, v] = await Promise.all([vistaConciliacionLeadtion(), vistaConciliacion()]);
-
-  // Suscripciones de Stripe que NO emparejaron con ningún cliente (para vincular a mano).
-  const subsSinCliente = v.filas.filter((f) => f.tipo === "sin_cliente");
+  const lt = await vistaConciliacionLeadtion();
+  const subsSinCliente = lt.subsSinVincular;
 
   return (
     <main className="cf cfb">
@@ -85,7 +93,7 @@ export default async function ConciliacionPage() {
                 <tr><th>Cliente Leadtion</th><th className="r">Cobro esperado/mes</th><th>Suscripción en Stripe</th><th>Diagnóstico</th></tr>
               </thead>
               <tbody>
-                {lt.filas.map((f) => <FilaLt key={f.clienteId} f={f} />)}
+                {lt.filas.map((f) => <FilaLt key={f.clienteId} f={f} candidatos={lt.subsSinVincular} />)}
                 {lt.filas.length === 0 && <tr><td colSpan={4} className="cf-empty" style={{ padding: 24 }}>No hay clientes Leadtion activos.</td></tr>}
               </tbody>
             </table>
@@ -93,20 +101,19 @@ export default async function ConciliacionPage() {
 
           {subsSinCliente.length > 0 && (
             <>
-              <div className="cf-sec-head"><h2>Suscripciones en Stripe sin cliente <span className="count">{subsSinCliente.length}</span>
-                <InfoTip titulo="Sin cliente">Suscripciones que cobra Stripe pero que no se pudieron emparejar con ningún cliente de la plataforma (ni por correo ni por nombre). Revisa si son clientes nuevos por crear, o productos de una sola vez.</InfoTip>
+              <div className="cf-sec-head"><h2>Suscripciones en Stripe sin cliente Leadtion <span className="count">{subsSinCliente.length}</span>
+                <InfoTip titulo="Sin cliente">Cuentas de Stripe (membresía o cuota, nunca la recarga de WhatsApp) que no están vinculadas a ningún cliente Leadtion activo. Aparecen en el desplegable de la tabla de arriba para enlazarlas con un clic. Si alguna no corresponde a un cliente Leadtion, déjala así.</InfoTip>
               </h2></div>
               <div className="cf-table-wrap">
                 <table className="cf-table" style={{ minWidth: 0 }}>
-                  <thead><tr><th>Nombre en Stripe</th><th>Correo</th><th>Concepto</th><th className="r">Stripe/mes</th><th>Estado</th></tr></thead>
+                  <thead><tr><th>Nombre en Stripe</th><th>Concepto</th><th className="r">Monto/mes</th><th>Estado</th></tr></thead>
                   <tbody>
                     {subsSinCliente.map((s) => (
-                      <tr key={s.subId}>
-                        <td className="nom">{s.clienteNombre}</td>
-                        <td>{s.email ?? "—"}</td>
-                        <td className="srv">{s.descripcion ?? "—"}</td>
-                        <td className="r">{usd(s.montoStripe)}</td>
-                        <td><span className={`conc-est est-${s.estadoStripe}`}>{ESTADO_STRIPE[s.estadoStripe] ?? s.estadoStripe}</span></td>
+                      <tr key={s.customerId}>
+                        <td className="nom">{s.nombre}</td>
+                        <td className="srv">{s.desc ?? "—"}</td>
+                        <td className="r">{usd(s.monto)}</td>
+                        <td><span className={`conc-est est-${s.estado}`}>{ESTADO_STRIPE[s.estado] ?? s.estado}</span></td>
                       </tr>
                     ))}
                   </tbody>

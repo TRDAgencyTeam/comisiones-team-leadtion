@@ -146,7 +146,7 @@ export async function vistaConciliacion(): Promise<VistaConciliacion> {
 
 const ESTADOS_ACTIVOS = new Set(["active", "trialing", "past_due"]);
 
-export type TipoLeadtion = "ok" | "sin_vincular" | "sin_sub_activa" | "monto";
+export type TipoLeadtion = "ok" | "sin_vincular" | "sin_sub_activa" | "monto" | "servicio";
 
 export interface FilaLeadtion {
   clienteId: number;
@@ -154,22 +154,55 @@ export interface FilaLeadtion {
   email: string | null;
   stripeCustomerId: string | null;
   cobroEsperado: number;      // lo que debería cobrar este mes según la plataforma
-  subMonto: number | null;    // monto mensual de su suscripción en Stripe
+  subMonto: number | null;    // MEMBRESÍA mensual en Stripe (sin recargas, sin cuotas)
   subEstado: string | null;
   subDesc: string | null;
+  servicioMonto: number | null; // servicio/cuota activo (Agente IA, Reactivación) — informativo
+  servicioDesc: string | null;
   tipo: TipoLeadtion;
   detalle: string;
+}
+
+/** Customer de Stripe que no empareja con ningún cliente Leadtion (para el desplegable). */
+export interface SubSinVincular {
+  customerId: string;
+  nombre: string;
+  monto: number;        // membresía + servicio (sin recargas)
+  desc: string | null;
+  estado: string;
 }
 
 export interface VistaConcLeadtion {
   configurado: boolean;
   filas: FilaLeadtion[];
+  subsSinVincular: SubSinVincular[];
   resumen: { total: number; vinculados: number; sinVincular: number; sinSubActiva: number; montoStripe: number };
+}
+
+type ClaseSub = "recarga" | "membresia" | "servicio";
+
+/** Limpia la descripción cruda de Stripe ("1 × Plan ... (at $69/month)"). */
+function limpiarDesc(d: string | null): string | null {
+  if (!d) return null;
+  return d.replace(/^\s*\d+\s*[×x]\s*/i, "").replace(/\s*\(at\s+\$?[\d.,]+\s*\/\s*\w+\)/i, "").trim() || null;
+}
+
+/**
+ * Clasifica una suscripción de Stripe según su monto mensual y descripción:
+ *  - recarga: API de WhatsApp / 3DS / top-up (monto <= recarga_monto_max o patrón). NO cuenta.
+ *  - servicio: cuota/servicio de alto valor (Agente IA, Reactivación) — no es la membresía.
+ *  - membresia: licencia/soporte recurrente (34/69/87/119/157). Es lo que se concilia.
+ */
+function clasificarSub(desc: string | null, monto: number, recargaMax: number, recargaRe: RegExp | null): ClaseSub {
+  if (monto <= recargaMax) return "recarga";
+  if (recargaRe && desc && recargaRe.test(desc.toLowerCase())) return "recarga";
+  if (monto <= 200) return "membresia";
+  return "servicio";
 }
 
 export async function vistaConciliacionLeadtion(): Promise<VistaConcLeadtion> {
   const vacio = { total: 0, vinculados: 0, sinVincular: 0, sinSubActiva: 0, montoStripe: 0 };
-  if (!stripeConfigurado()) return { configurado: false, filas: [], resumen: vacio };
+  if (!stripeConfigurado()) return { configurado: false, filas: [], subsSinVincular: [], resumen: vacio };
 
   const clientes = await consulta(
     `select id, nombre, lower(coalesce(email,'')) email, stripe_customer_id
@@ -179,52 +212,87 @@ export async function vistaConciliacionLeadtion(): Promise<VistaConcLeadtion> {
   ) as Record<string, unknown>[];
   const ids = clientes.map((c) => Number(c.id));
 
-  const [subs, matriz] = await Promise.all([listarSuscripciones(), cobrosPorCliente(ids, 0)]);
+  const [subs, matriz, cfgRows] = await Promise.all([
+    listarSuscripciones(),
+    cobrosPorCliente(ids, 0),
+    consulta(`select coalesce(recarga_monto_max,15)::float rm, recarga_patron from public.config_dunning limit 1`),
+  ]);
+  const recargaMax = cfgRows.length ? Number(cfgRows[0]!.rm) : 15;
+  let recargaRe: RegExp | null = null;
+  try { if (cfgRows[0]?.recarga_patron) recargaRe = new RegExp(String(cfgRows[0]!.recarga_patron), "i"); } catch { recargaRe = null; }
 
-  // Mejor suscripción por customer: prioriza activas; si hay varias activas, suma montos.
-  const subPorCustomer = new Map<string, { monto: number; estado: string; desc: string | null }>();
+  // Agrega por customer: MEMBRESÍA (lo que se concilia) y SERVICIO (cuota, informativo).
+  // Las RECARGAS (API WhatsApp) se ignoran por completo: ni se suman ni se muestran.
+  interface Agg { membresia: number; servicio: number; estado: string; desc: string | null; servicioDesc: string | null; nombre: string | null }
+  const aggPorCustomer = new Map<string, Agg>();
   for (const s of subs) {
     if (!s.customerId) continue;
-    const cur = subPorCustomer.get(s.customerId);
-    if (ESTADOS_ACTIVOS.has(s.estado)) {
-      if (!cur || !ESTADOS_ACTIVOS.has(cur.estado)) subPorCustomer.set(s.customerId, { monto: s.montoMensualUsd, estado: s.estado, desc: s.descripcion });
-      else subPorCustomer.set(s.customerId, { monto: money(cur.monto + s.montoMensualUsd), estado: cur.estado, desc: cur.desc });
-    } else if (!cur) {
-      subPorCustomer.set(s.customerId, { monto: s.montoMensualUsd, estado: s.estado, desc: s.descripcion });
+    const clase = clasificarSub(s.descripcion, s.montoMensualUsd, recargaMax, recargaRe);
+    if (clase === "recarga") continue;
+    const activa = ESTADOS_ACTIVOS.has(s.estado);
+    const cur = aggPorCustomer.get(s.customerId) ?? { membresia: 0, servicio: 0, estado: "", desc: null, servicioDesc: null, nombre: s.nombre };
+    if (!cur.nombre && s.nombre) cur.nombre = s.nombre;
+    if (clase === "membresia") {
+      if (activa) { cur.membresia = money(cur.membresia + s.montoMensualUsd); cur.estado = s.estado; cur.desc = limpiarDesc(s.descripcion) ?? cur.desc; }
+      else if (!cur.estado) { cur.estado = s.estado; cur.desc = limpiarDesc(s.descripcion) ?? cur.desc; }
+    } else { // servicio
+      if (activa) { cur.servicio = money(cur.servicio + s.montoMensualUsd); cur.servicioDesc = limpiarDesc(s.descripcion) ?? cur.servicioDesc; if (!cur.estado) cur.estado = s.estado; }
     }
+    aggPorCustomer.set(s.customerId, cur);
   }
 
   const mes = mesHoyISO();
+  const usados = new Set<string>();
   const filas: FilaLeadtion[] = clientes.map((c) => {
     const id = Number(c.id);
     const cid = c.stripe_customer_id ? String(c.stripe_customer_id) : null;
+    if (cid) usados.add(cid);
     const celdas = matriz.porCliente.get(id) ?? [];
     const celda = celdas.find((x) => x.mes === mes) ?? celdas[0];
     const esperado = celda ? celda.valor : 0;
-    const sub = cid ? (subPorCustomer.get(cid) ?? null) : null;
-    const subActiva = !!sub && ESTADOS_ACTIVOS.has(sub.estado);
+    const agg = cid ? (aggPorCustomer.get(cid) ?? null) : null;
+    const membresia = agg?.membresia ?? 0;
+    const servicio = agg?.servicio ?? 0;
 
     let tipo: TipoLeadtion = "ok";
-    let detalle = "Vinculado · suscripción activa en Stripe";
+    let detalle = "Vinculado · membresía activa en Stripe";
     if (!cid) { tipo = "sin_vincular"; detalle = "Cliente Leadtion sin vincular a Stripe"; }
-    else if (!subActiva) { tipo = "sin_sub_activa"; detalle = "Cliente Leadtion SIN suscripción activa en Stripe (ni membresía ni licencia) — revisar"; }
-    else if (esperado > 0 && sub && Math.abs(sub.monto - esperado) > 1) {
-      tipo = "monto"; detalle = `Monto distinto: Stripe ${money(sub.monto)} vs esperado ${money(esperado)}`;
+    else if (membresia > 0) {
+      if (esperado > 0 && Math.abs(membresia - esperado) > 1) {
+        tipo = "monto"; detalle = `Monto distinto: Stripe ${money(membresia)} vs esperado ${money(esperado)}`;
+      }
+    } else if (servicio > 0) {
+      tipo = "servicio"; detalle = "Servicio/cuota activo en Stripe (aún no pasa a membresía recurrente)";
+    } else {
+      tipo = "sin_sub_activa"; detalle = "Cliente Leadtion SIN suscripción activa en Stripe (ni membresía ni licencia) — revisar";
     }
 
     return {
       clienteId: id, nombre: String(c.nombre), email: (c.email as string) || null, stripeCustomerId: cid,
-      cobroEsperado: esperado, subMonto: sub ? sub.monto : null, subEstado: sub ? sub.estado : null,
-      subDesc: sub ? sub.desc : null, tipo, detalle,
+      cobroEsperado: esperado,
+      subMonto: membresia > 0 ? membresia : null, subEstado: agg?.estado || null, subDesc: agg?.desc ?? null,
+      servicioMonto: servicio > 0 ? servicio : null, servicioDesc: agg?.servicioDesc ?? null,
+      tipo, detalle,
     };
   });
+
+  // Customers de Stripe (con membresía o servicio, nunca pura recarga) que no están
+  // vinculados a ningún cliente Leadtion → candidatos para el desplegable manual.
+  const subsSinVincular: SubSinVincular[] = [];
+  for (const [cid, a] of aggPorCustomer) {
+    if (usados.has(cid)) continue;
+    const monto = money(a.membresia + a.servicio);
+    if (monto <= 0) continue;
+    subsSinVincular.push({ customerId: cid, nombre: a.nombre || "(sin nombre)", monto, desc: a.desc ?? a.servicioDesc, estado: a.estado || "—" });
+  }
+  subsSinVincular.sort((x, y) => x.nombre.localeCompare(y.nombre));
 
   const resumen = {
     total: filas.length,
     vinculados: filas.filter((f) => f.stripeCustomerId).length,
     sinVincular: filas.filter((f) => f.tipo === "sin_vincular").length,
     sinSubActiva: filas.filter((f) => f.tipo === "sin_sub_activa").length,
-    montoStripe: money(filas.reduce((s, f) => s + (f.subEstado && ESTADOS_ACTIVOS.has(f.subEstado) ? (f.subMonto ?? 0) : 0), 0)),
+    montoStripe: money(filas.reduce((s, f) => s + (f.subMonto ?? 0), 0)),
   };
-  return { configurado: true, filas, resumen };
+  return { configurado: true, filas, subsSinVincular, resumen };
 }
