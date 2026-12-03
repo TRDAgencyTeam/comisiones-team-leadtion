@@ -193,6 +193,53 @@ const intervaloAMes = (interval: string | undefined, count: number | undefined):
   return 1 / n; // month
 };
 
+export interface PagoRealMes { mes: string; monto: number; detalle: string }
+
+/**
+ * Pagos REALES de un customer en Stripe, agrupados por mes (solo cobros exitosos).
+ * EXCLUYE las auto-recargas de API WhatsApp (<= recargaMax o patrón) y las
+ * verificaciones 3DS/tarjeta (<= $1). Devuelve los pagos de productos reales
+ * (membresía, reactivación, agente IA, etc.) para reconstruir el historial.
+ */
+export async function pagosRealesCliente(
+  customerId: string,
+  recargaMax = 15,
+  recargaPatron?: string | null,
+): Promise<{ meses: PagoRealMes[]; total: number }> {
+  const s = getStripe();
+  let recargaRe: RegExp | null = null;
+  try { if (recargaPatron) recargaRe = new RegExp(recargaPatron, "i"); } catch { recargaRe = null; }
+  const limpiar = (d: string) => d.replace(/^\s*\d+\s*[×x]\s*/i, "").replace(/\s*\(at\s+\$?[\d.,]+\s*\/\s*\w+\)/i, "").trim();
+  const porMes = new Map<string, { monto: number; conceptos: Set<string> }>();
+  try {
+    let startingAfter: string | undefined;
+    for (let pagina = 0; pagina < 10; pagina++) {
+      const res = await s.charges.list({ customer: customerId, limit: 100, ...(startingAfter ? { starting_after: startingAfter } : {}) });
+      for (const ch of res.data) {
+        if (ch.status !== "succeeded" || !ch.paid || ch.refunded) continue;
+        const monto = (ch.amount_captured || ch.amount || 0) / 100;
+        const desc = ch.description || "";
+        if (monto <= 1) continue;                                   // verificación 3DS / tarjeta
+        if (monto <= recargaMax) continue;                          // auto-recarga API ($10/$12)
+        if (recargaRe && desc && recargaRe.test(desc.toLowerCase())) continue;
+        const mes = new Date(ch.created * 1000).toISOString().slice(0, 7);
+        const cur = porMes.get(mes) ?? { monto: 0, conceptos: new Set<string>() };
+        cur.monto += monto;
+        if (desc) cur.conceptos.add(limpiar(desc));
+        porMes.set(mes, cur);
+      }
+      if (!res.has_more || res.data.length === 0) break;
+      startingAfter = res.data[res.data.length - 1]!.id;
+    }
+  } catch {
+    return { meses: [], total: 0 };
+  }
+  const meses = [...porMes.entries()]
+    .map(([mes, v]) => ({ mes, monto: Math.round(v.monto * 100) / 100, detalle: [...v.conceptos].join(", ") }))
+    .sort((a, b) => a.mes.localeCompare(b.mes));
+  return { meses, total: Math.round(meses.reduce((t, m) => t + m.monto, 0) * 100) / 100 };
+}
+
 /** Suscripción PROGRAMADA que aún no inicia (Stripe "Comienza el …" = subscription schedule). */
 export interface SchedulePendiente {
   customerId: string | null;

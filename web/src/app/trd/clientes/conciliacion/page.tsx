@@ -71,9 +71,12 @@ export default async function ConciliacionPage() {
             <InfoTip titulo="Conciliación Leadtion">Lista de tus clientes activos de Leadtion (Leadtion) y su vínculo con Stripe. Sirve para que cuadren los clientes y los valores (69/119/157…). Avisa cuando un cliente Leadtion no tiene suscripción activa en Stripe (ni membresía ni licencia) — por ejemplo, alguien que pagó un servicio en cuotas que ya terminó y debería pasar a membresía.</InfoTip>
           </h1>
         </div>
-        <form action={vincularStripeAuto}>
-          <button type="submit" className="cf-btn">Vincular con Stripe automáticamente</button>
-        </form>
+        <div style={{ display: "flex", gap: 8 }}>
+          <Link href="/trd/clientes/conciliacion/historial" className="cf-btn cf-btn-ghost">Historial real (Stripe)</Link>
+          <form action={vincularStripeAuto}>
+            <button type="submit" className="cf-btn">Vincular con Stripe automáticamente</button>
+          </form>
+        </div>
       </div>
 
       {!lt.configurado && <p className="alerta">Falta configurar <b>STRIPE_SECRET_KEY</b> en Vercel: sin eso no se puede leer Stripe.</p>}

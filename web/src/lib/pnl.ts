@@ -265,7 +265,7 @@ function conceptoLinea(l: LineaLeadtion): string {
  * `pagos_mensuales` no persiste. Funciona aunque el cliente esté cancelado.
  */
 export async function historialMensualCliente(clienteId: number): Promise<MesHistorialCliente[]> {
-  const [cRows, sRows, sopRows] = await Promise.all([
+  const [cRows, sRows, sopRows, pagoRows] = await Promise.all([
     consulta(`select id, nombre, coalesce(es_agencia,false) es_agencia, coalesce(soporte_valor,0) sop,
                 coalesce(valor_licencia_general,0) licgen, to_char(fecha_activacion,'YYYY-MM') act,
                 to_char(fecha_activacion,'YYYY-MM-DD') act_dia, to_char(fecha_cancelacion,'YYYY-MM-DD') cancel,
@@ -274,7 +274,11 @@ export async function historialMensualCliente(clienteId: number): Promise<MesHis
     consulta(`select cliente_id, tipo_servicio, to_char(mes_inicio,'YYYY-MM') mes_inicio, soporte_valor, precio_mes1, coalesce(cuotas_n,1) cuotas_n, cuotas_valores
                 from public.cliente_servicios where cliente_id=$1`, [clienteId]),
     consulta(`select cliente_id, valor, to_char(desde,'YYYY-MM') desde, to_char(hasta,'YYYY-MM') hasta from public.cliente_soportes where cliente_id=$1`, [clienteId]),
+    // Pagos REALES registrados (incl. importados de Stripe): mandan sobre la proyección.
+    consulta(`select to_char(mes,'YYYY-MM') mes, valor, origen, detalle from public.pagos_mensuales where cliente_id=$1 and valor is not null`, [clienteId]),
   ]);
+  const pagoReal = new Map<string, { valor: number; origen: string | null; detalle: string | null }>();
+  for (const p of pagoRows as Record<string, unknown>[]) pagoReal.set(String(p.mes), { valor: Number(p.valor), origen: (p.origen as string) ?? null, detalle: (p.detalle as string) ?? null });
   const cli = cRows[0] as Record<string, unknown> | undefined;
   if (!cli || !cli.act) return [];
   const d: DatosLeadtion = { clientes: cRows as Record<string, unknown>[], servicios: sRows as Record<string, unknown>[], soportesDe: agruparSoportes(sopRows as Record<string, unknown>[]) };
@@ -288,10 +292,16 @@ export async function historialMensualCliente(clienteId: number): Promise<MesHis
   const out: MesHistorialCliente[] = [];
   let mes = act, guard = 0;
   while (mes <= fin && guard++ < 72) {
-    const lineas = clasificarCargosMes(d, mes);
-    const valor = round2(lineas.reduce((s, l) => s + l.valor, 0));
-    const concepto = lineas.length ? [...new Set(lineas.map(conceptoLinea))].join(" + ") : "Garantía";
-    out.push({ mes, concepto, valor, categoria: lineas[0]?.categoria ?? null });
+    const real = pagoReal.get(mes);
+    if (real && (real.origen === "stripe" || real.origen === "manual")) {
+      // Pago real registrado (importado de Stripe o ajustado a mano): manda sobre la proyección.
+      out.push({ mes, concepto: real.detalle || "Pago registrado (Stripe)", valor: round2(real.valor), categoria: null });
+    } else {
+      const lineas = clasificarCargosMes(d, mes);
+      const valor = round2(lineas.reduce((s, l) => s + l.valor, 0));
+      const concepto = lineas.length ? [...new Set(lineas.map(conceptoLinea))].join(" + ") : "Garantía";
+      out.push({ mes, concepto, valor, categoria: lineas[0]?.categoria ?? null });
+    }
     mes = mesConDesfaseMes(mes, 1);
   }
   return out;
