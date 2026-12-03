@@ -1,6 +1,6 @@
 import "server-only";
 import { consulta } from "@/lib/db";
-import { listarSuscripciones, stripeConfigurado } from "@/lib/stripe";
+import { listarSuscripciones, stripeConfigurado, normalizarNombre } from "@/lib/stripe";
 import { cobrosPorCliente } from "@/lib/cobros";
 import { mesHoyISO } from "@/lib/fecha";
 
@@ -212,10 +212,12 @@ export async function vistaConciliacionLeadtion(): Promise<VistaConcLeadtion> {
   ) as Record<string, unknown>[];
   const ids = clientes.map((c) => Number(c.id));
 
-  const [subs, matriz, cfgRows] = await Promise.all([
+  const [subs, matriz, cfgRows, todos] = await Promise.all([
     listarSuscripciones(),
     cobrosPorCliente(ids, 0),
     consulta(`select coalesce(recarga_monto_max,15)::float rm, recarga_patron from public.config_dunning limit 1`),
+    // TODOS los clientes (agencia incluidos) para saber qué customers de Stripe ya tienen dueño.
+    consulta(`select coalesce(stripe_customer_id,'') scid, lower(coalesce(email,'')) email, nombre from public.clientes`),
   ]);
   const recargaMax = cfgRows.length ? Number(cfgRows[0]!.rm) : 15;
   let recargaRe: RegExp | null = null;
@@ -278,9 +280,26 @@ export async function vistaConciliacionLeadtion(): Promise<VistaConcLeadtion> {
 
   // Customers de Stripe (con membresía o servicio, nunca pura recarga) que no están
   // vinculados a ningún cliente Leadtion → candidatos para el desplegable manual.
+  // Se excluyen los que YA son cliente (de agencia o no): por scid, correo o nombre, para
+  // no confundir con "sin cliente" a quienes sí existen (Andrea Hidalgo, Jhon Roa, Katherine…).
+  const scidTodos = new Set<string>();
+  const emailTodos = new Set<string>();
+  const nombreTodos = new Set<string>();
+  for (const t of todos as Record<string, unknown>[]) {
+    if (t.scid) scidTodos.add(String(t.scid));
+    if (t.email) emailTodos.add(String(t.email));
+    const n = normalizarNombre(String(t.nombre ?? ""));
+    if (n) nombreTodos.add(n);
+  }
+  const emailSub = new Map<string, string>(); // customerId → email (de las suscripciones)
+  for (const s of subs) if (s.customerId && s.email) emailSub.set(s.customerId, s.email.toLowerCase());
   const subsSinVincular: SubSinVincular[] = [];
   for (const [cid, a] of aggPorCustomer) {
-    if (usados.has(cid)) continue;
+    if (usados.has(cid) || scidTodos.has(cid)) continue;
+    const em = emailSub.get(cid);
+    if (em && emailTodos.has(em)) continue;
+    const nn = normalizarNombre(a.nombre ?? "");
+    if (nn && nombreTodos.has(nn)) continue;
     const monto = money(a.membresia + a.servicio);
     if (monto <= 0) continue;
     subsSinVincular.push({ customerId: cid, nombre: a.nombre || "(sin nombre)", monto, desc: a.desc ?? a.servicioDesc, estado: a.estado || "—" });

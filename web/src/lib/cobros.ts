@@ -35,7 +35,8 @@ export async function cobrosPorCliente(ids: number[], nFuturo = 3): Promise<Cobr
   if (ids.length === 0) return { meses, porCliente: new Map() };
 
   const [clientes, servicios, soportesInd, pagos] = await Promise.all([
-    consulta(`select id, estado_actual, es_agencia, coalesce(soporte_valor,0) sop, to_char(fecha_activacion,'YYYY-MM') act
+    consulta(`select id, estado_actual, es_agencia, coalesce(soporte_valor,0) sop,
+                     coalesce(valor_licencia_general,0) licgen, to_char(fecha_activacion,'YYYY-MM') act
                 from public.clientes where id = any($1::int[])`, [ids]),
     consulta(`select cliente_id, tipo_servicio, to_char(mes_inicio,'YYYY-MM') mes_inicio, soporte_valor, precio_mes1, coalesce(cuotas_n,1) cuotas_n, cuotas_valores
                 from public.cliente_servicios where cliente_id = any($1::int[])`, [ids]),
@@ -68,8 +69,10 @@ export async function cobrosPorCliente(ids: number[], nFuturo = 3): Promise<Cobr
   interface Info { activo: boolean; base: number; act: string | null }
   const infoDe = new Map<number, Info>();
   for (const c of clientes) {
+    // Precedencia igual que el P&L: soporte explícito > licencia general (67/34/119…) > $69.
     const sop = Number(c.sop) > 0 ? Number(c.sop) : (sopIndDe.get(Number(c.id)) ?? 0);
-    const base = sop > 0 ? sop : (Boolean(c.es_agencia) ? 0 : 69);
+    const licgen = Number(c.licgen);
+    const base = sop > 0 ? sop : (Boolean(c.es_agencia) ? 0 : (licgen > 0 ? licgen : 69));
     infoDe.set(Number(c.id), { activo: String(c.estado_actual) === "activo", base, act: c.act ? String(c.act) : null });
   }
 
@@ -80,7 +83,7 @@ export async function cobrosPorCliente(ids: number[], nFuturo = 3): Promise<Cobr
       const real = pagoDe.get(`${id}|${mes}`);
       const svc = svcDe.get(`${id}|${mes}`);
       let valor = 0; let confirmado = false;
-      if (real != null && real > 0) { valor = real; confirmado = true; }          // cobro real
+      if (real != null) { valor = real; confirmado = true; }                       // cobro registrado (incl. $0 deliberado)
       else if (svc !== undefined) valor = svc;                                     // servicio (0 = garantía)
       else if (info?.activo && (info.act == null || mes >= info.act)) valor = info.base; // mensualidad base
       return { mes, valor: round2(valor), proyectado: !confirmado };
