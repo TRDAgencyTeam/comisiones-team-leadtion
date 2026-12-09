@@ -17,6 +17,49 @@ function parseApi(op: string): { estado: string; valor: number | null } {
   return { estado: "ninguna", valor: null };
 }
 
+/**
+ * Edita SOLO "ingreso y asignación" (fecha de activación, afiliado referidor y
+ * equipo CS) de un cliente, desde cualquier ficha (Membresías o la de Facturación).
+ * No toca plan/soporte/API, así que es seguro llamarla desde la vista de factura.
+ */
+export async function actualizarAsignacionCliente(formData: FormData) {
+  if (!(await getUsuario())) redirect("/login");
+  const id = Number(formData.get("id"));
+  if (!id) redirect("/membresias/clientes");
+  const faRaw = String(formData.get("fechaActivacion") ?? "").trim();
+  const fechaActivacion = /^\d{4}-\d{2}-\d{2}$/.test(faRaw) ? faRaw : null;
+  const afiliadoRef = String(formData.get("afiliadoRef") ?? "").trim() || null;
+  const asignados = formData.getAll("asignados").map((v) => Number(v)).filter(Boolean);
+  const volver = String(formData.get("volver") ?? "").trim();
+
+  if (fechaActivacion) {
+    await consulta(
+      `update public.clientes set fecha_activacion=$2::date, estado_actualizado_en=now() where id=$1`,
+      [id, fechaActivacion],
+    );
+  }
+  await consulta(`delete from public.cliente_colaboradores where cliente_id=$1`, [id]);
+  for (const colId of asignados) {
+    await consulta(
+      `insert into public.cliente_colaboradores (cliente_id, colaborador_id) values ($1,$2) on conflict do nothing`,
+      [id, colId],
+    );
+  }
+  const row = await consulta(`select valor_licencia_general v, nombre from public.clientes where id=$1`, [id]);
+  const valorLic = row[0]?.v != null ? Number(row[0]!.v) : null;
+  const nombre = row[0]?.nombre ? String(row[0]!.nombre) : "";
+  await sincronizarAfiliadoCliente(id, nombre, afiliadoRef, fechaActivacion, valorLic);
+  await recomputarPagosDeCliente(id);
+
+  await flash("Asignación actualizada");
+  revalidatePath(`/membresias/${id}`);
+  revalidatePath("/membresias/clientes");
+  revalidatePath("/afiliados");
+  revalidatePath("/cs");
+  if (volver) { revalidatePath(volver); redirect(volver); }
+  redirect(`/membresias/${id}`);
+}
+
 /** Edita un cliente del maestro (plan, soporte, API, estado, agencia, etc.). */
 export async function actualizarMembresia(formData: FormData) {
   if (!(await getUsuario())) redirect("/login");
@@ -38,6 +81,11 @@ export async function actualizarMembresia(formData: FormData) {
   const bono = bonoRaw === "" ? null : Number(bonoRaw);
   const valorRaw = String(formData.get("valorLicencia") ?? "").trim();
   const valorLicencia = valorRaw === "" ? null : Number(valorRaw);
+  // Ingreso y asignación (editables también fuera de la factura).
+  const faRaw = String(formData.get("fechaActivacion") ?? "").trim();
+  const fechaActivacion = /^\d{4}-\d{2}-\d{2}$/.test(faRaw) ? faRaw : null;
+  const afiliadoRef = String(formData.get("afiliadoRef") ?? "").trim() || null;
+  const asignados = formData.getAll("asignados").map((v) => Number(v)).filter(Boolean);
 
   if (!nombre) redirect(`/membresias/${id}/editar?error=` + encodeURIComponent("El nombre es obligatorio."));
 
@@ -48,11 +96,30 @@ export async function actualizarMembresia(formData: FormData) {
             bono_reactivacion=$10, tipo_cliente=$11, es_agencia=$4,
             agencia_desde = case when $4 then coalesce(agencia_desde, current_date) else agencia_desde end,
             fecha_cancelacion = case when $3='cancelado' then coalesce($12::date, fecha_cancelacion, current_date) else null end,
+            fecha_activacion = coalesce($13::date, fecha_activacion),
             estado_actualizado_en=now()
       where id=$1`,
-    [id, nombre, estado, esAgencia, planTipo, soporteValor, valorLicencia, api.estado, api.valor, bono, tipoCliente, fechaCancel],
+    [id, nombre, estado, esAgencia, planTipo, soporteValor, valorLicencia, api.estado, api.valor, bono, tipoCliente, fechaCancel, fechaActivacion],
   );
+
+  // Equipo interno (CS): reemplaza el conjunto asignado por lo marcado en el formulario.
+  await consulta(`delete from public.cliente_colaboradores where cliente_id=$1`, [id]);
+  for (const colId of asignados) {
+    await consulta(
+      `insert into public.cliente_colaboradores (cliente_id, colaborador_id) values ($1,$2) on conflict do nothing`,
+      [id, colId],
+    );
+  }
+
+  // Referido por afiliado: sincroniza el vínculo cl-mem-{id} (crea / actualiza / quita)
+  // y su servicio para que el motor de comisiones calcule el mes 1 de agencia bien.
+  await sincronizarAfiliadoCliente(id, nombre, afiliadoRef, fechaActivacion, valorLicencia);
+
+  // El cambio de fecha/plan puede mover los cobros del mes: recalcula.
+  await recomputarPagosDeCliente(id);
+
   await flash("Actualizado");
+  revalidatePath("/afiliados");
   revalidatePath(`/membresias/${id}`);
   revalidatePath("/membresias/clientes");
   revalidatePath("/membresias/dashboard");
@@ -476,6 +543,74 @@ export async function guardarReselling(formData: FormData) {
 
 const MESES = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
 const mesTexto = (iso: string) => { const [y, m] = iso.split("-").map(Number); return `${MESES[(m ?? 1) - 1]} ${y}`; };
+
+/**
+ * Sincroniza el vínculo madre↔afiliado de un cliente (ref `cl-mem-{id}`):
+ *  - afiliadoRef con valor → crea o actualiza el vínculo con fecha_inicio = mes de
+ *    activación (así la comisión cae en el mes correcto) y, si falta, registra su
+ *    servicio en servicios_afiliados para que el mes 1 de agencia use % × total.
+ *  - afiliadoRef nulo → quita el vínculo madre (no toca afiliados nativos con otra ref).
+ * No borra `pagos_afiliados` (comisiones ya registradas quedan como historial).
+ */
+export async function sincronizarAfiliadoCliente(
+  id: number, nombre: string, afiliadoRef: string | null,
+  fechaActivacion: string | null, valorLicencia: number | null,
+) {
+  const ref = `cl-mem-${id}`;
+  if (!afiliadoRef) {
+    await consulta(`delete from public.servicios_afiliados where cliente_ref=$1`, [ref]);
+    await consulta(`delete from public.clientes_afiliados where ref=$1`, [ref]);
+    return;
+  }
+  // fecha_inicio en texto ("noviembre 2026"): usa la fecha dada o la ya guardada.
+  let faISO = fechaActivacion;
+  if (!faISO) {
+    const r = await consulta(`select to_char(fecha_activacion,'YYYY-MM-DD') d from public.clientes where id=$1`, [id]);
+    faISO = r[0]?.d ? String(r[0]!.d) : null;
+  }
+  const fechaInicio = faISO ? mesTexto(faISO) : null;
+  const precioLic = valorLicencia && valorLicencia > 0 ? valorLicencia : 69;
+
+  const existe = await consulta(`select 1 from public.clientes_afiliados where ref=$1`, [ref]);
+  if (existe.length) {
+    await consulta(
+      `update public.clientes_afiliados
+          set afiliado_ref=$2, nombre=$3, precio_licencia=$4, fecha_inicio=coalesce($5, fecha_inicio)
+        where ref=$1`,
+      [ref, afiliadoRef, nombre, precioLic, fechaInicio],
+    );
+  } else {
+    await consulta(
+      `insert into public.clientes_afiliados (ref, nombre, afiliado_ref, fecha_inicio, precio_licencia)
+       values ($1,$2,$3,$4,$5) on conflict (ref) do nothing`,
+      [ref, nombre, afiliadoRef, fechaInicio ?? mesTexto(mesHoyISO() + "-01"), precioLic],
+    );
+  }
+
+  // Registra el servicio en servicios_afiliados SOLO si falta (no pisa un total ya correcto).
+  const PRECIO_MES1: Record<string, number> = { agente_ai: 847, reactivacion: 597, level_up: 497 };
+  const srvs = await consulta(
+    `select tipo_servicio, precio_mes1, cuotas_n, cuotas_valores from public.cliente_servicios where cliente_id=$1`,
+    [id],
+  );
+  for (const s of srvs) {
+    const tipo = String(s.tipo_servicio);
+    const srvRef = `srv-mem-${id}-${tipo}`;
+    const dup = await consulta(`select 1 from public.servicios_afiliados where ref=$1`, [srvRef]);
+    if (dup.length) continue;
+    const cuotasN = Math.max(1, Number(s.cuotas_n ?? 1));
+    const cv = s.cuotas_valores
+      ? String(s.cuotas_valores).split(",").map((x) => Number(x.trim())).filter((n) => !Number.isNaN(n))
+      : [];
+    const total = cv.length
+      ? cv.reduce((a, b) => a + b, 0)
+      : (s.precio_mes1 != null ? Number(s.precio_mes1) : (PRECIO_MES1[tipo] ?? 0)) * cuotasN;
+    await consulta(
+      `insert into public.servicios_afiliados (ref, cliente_ref, tipo, precio) values ($1,$2,$3,$4)`,
+      [srvRef, ref, tipo, total],
+    );
+  }
+}
 
 /** Datos para crear un cliente completo (reutilizable desde Membresías y la madre). */
 export interface NuevoClienteInput {

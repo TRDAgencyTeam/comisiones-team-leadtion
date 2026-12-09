@@ -119,6 +119,7 @@ export interface FichaMembresia {
   valorLicencia: number | null; apiEstado: string | null; apiValor: number | null;
   bono: number | null; reserva: boolean; pagos: PagoMes[];
   asignados: { id: number; nombre: string }[]; afiliadoNombre: string | null;
+  afiliadoRef: string | null;
 }
 
 /** Opciones para el formulario: colaboradores CS que comisionan + afiliados. */
@@ -150,7 +151,7 @@ export async function obtenerMembresia(id: number): Promise<FichaMembresia | nul
   const [pagos, asignRows, afRows, servActivo] = await Promise.all([
     consulta(`select mes, estado_mes, valor from public.pagos_mensuales where cliente_id=$1 order by mes`, [id]),
     consulta(`select c.id, c.nombre from public.cliente_colaboradores cc join public.colaboradores c on c.id=cc.colaborador_id where cc.cliente_id=$1`, [id]),
-    consulta(`select a.nombre from public.clientes_afiliados ca join public.afiliados a on a.ref=ca.afiliado_ref where ca.ref = $1`, [`cl-mem-${id}`]),
+    consulta(`select a.nombre, ca.afiliado_ref from public.clientes_afiliados ca join public.afiliados a on a.ref=ca.afiliado_ref where ca.ref = $1`, [`cl-mem-${id}`]),
     consulta(`select 1 from public.pagos_mensuales where cliente_id=$1 and origen='servicio' and mes=$2 and coalesce(valor,0) > 0 limit 1`, [id, mesActual]),
   ]);
   const f = toISO(r.fecha_activacion);
@@ -170,6 +171,7 @@ export async function obtenerMembresia(id: number): Promise<FichaMembresia | nul
     pagos: lista,
     asignados: asignRows.map((a) => ({ id: Number(a.id), nombre: String(a.nombre) })),
     afiliadoNombre: afRows.length ? String(afRows[0]!.nombre) : null,
+    afiliadoRef: afRows.length ? String(afRows[0]!.afiliado_ref) : null,
   };
 }
 

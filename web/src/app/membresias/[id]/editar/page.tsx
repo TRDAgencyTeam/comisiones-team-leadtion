@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { obtenerMembresia } from "@/lib/membresias";
+import { obtenerMembresia, opcionesFormulario } from "@/lib/membresias";
 import { actualizarMembresia } from "../../acciones";
 import { EstadoConFecha } from "@/components/EstadoConFecha";
+import { InfoTip } from "@/components/InfoTip";
 
 export const dynamic = "force-dynamic";
 
@@ -14,8 +15,9 @@ export default async function EditarMembresiaPage({
 }) {
   const { id } = await params;
   const { error } = await searchParams;
-  const c = await obtenerMembresia(Number(id));
+  const [c, opciones] = await Promise.all([obtenerMembresia(Number(id)), opcionesFormulario()]);
   if (!c) notFound();
+  const asignadosIds = new Set(c.asignados.map((a) => a.id));
 
   const apiOp = c.apiEstado === "incluida" ? "incluida"
     : c.apiEstado === "vendida" && c.apiValor === 12 ? "vendida_12"
@@ -97,6 +99,45 @@ export default async function EditarMembresiaPage({
           <label>Licencia / membresía mensual ($)
             <input type="number" name="valorLicencia" step="0.01" defaultValue={c.valorLicencia?.toString() ?? ""} />
             <small>Cobro base de membresía (estándar $69). Puedes personalizarlo (ej. $77). La API se cobra aparte con el selector de arriba.</small>
+          </label>
+
+          <hr style={{ width: "100%", border: 0, borderTop: "1px solid var(--border)", margin: "4px 0" }} />
+          <h2 style={{ fontSize: "0.95rem", margin: "0", color: "var(--text)", display: "flex", alignItems: "center", gap: 6 }}>
+            Ingreso y asignación
+            <InfoTip titulo="Ingreso y asignación">Edita aquí la fecha en que entró el cliente, quién lo refirió (afiliado) y qué miembros del equipo lo atienden. Antes solo se podía al crear la factura; ahora puedes corregirlo o asignarlo cuando quieras. Al cambiar la fecha se recalculan los cobros del mes.</InfoTip>
+          </h2>
+
+          <div className="form-2col">
+            <label>Fecha de ingreso / activación
+              <input type="date" name="fechaActivacion" defaultValue={c.fechaActivacion ?? ""} />
+              <small>Define desde cuándo se factura y el mes en que empieza la comisión del afiliado.</small>
+            </label>
+            <label>Referido por afiliado
+              <select name="afiliadoRef" defaultValue={c.afiliadoRef ?? ""}>
+                <option value="">— Directo (sin afiliado) —</option>
+                {opciones.afiliados.map((a) => (
+                  <option key={a.ref} value={a.ref}>{a.nombre} ({a.tipo})</option>
+                ))}
+              </select>
+              <small>Si lo cambias a "Directo" se le quita la comisión al afiliado anterior.</small>
+            </label>
+          </div>
+
+          <label style={{ gap: 8 }}>
+            Equipo interno asignado (CS)
+            {opciones.colaboradores.length === 0 ? (
+              <small>No hay colaboradores CS configurados.</small>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 2 }}>
+                {opciones.colaboradores.map((col) => (
+                  <label key={col.id} className="pf-check" style={{ flexDirection: "row", alignItems: "center", gap: 8, color: "var(--text)", fontWeight: 500 }}>
+                    <input type="checkbox" name="asignados" value={col.id} defaultChecked={asignadosIds.has(col.id)} style={{ width: "auto" }} />
+                    {col.nombre}
+                  </label>
+                ))}
+              </div>
+            )}
+            <small>Quién atiende al cliente y comisiona su cuenta Leadtion. Deja todo sin marcar si no aplica a nadie.</small>
           </label>
 
           {error && <p className="login-error">{error}</p>}

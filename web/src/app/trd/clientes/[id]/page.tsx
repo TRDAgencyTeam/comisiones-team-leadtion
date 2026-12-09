@@ -8,6 +8,9 @@ import { ClientesHeader } from "@/components/ClientesHeader";
 import { EstadoFactura } from "@/components/EstadoFactura";
 import { ServiciosEditor } from "@/components/ServiciosEditor";
 import { editarFactura } from "../acciones";
+import { opcionesFormulario, obtenerMembresia } from "@/lib/membresias";
+import { actualizarAsignacionCliente } from "@/app/membresias/acciones";
+import { InfoTip } from "@/components/InfoTip";
 
 export const metadata = { title: "Ficha de cliente" };
 export const dynamic = "force-dynamic";
@@ -31,6 +34,15 @@ export default async function FichaClientePage({ params }: { params: Promise<{ i
   const meses = new Set(historial.map((f) => f.mes)).size;
   const servicios = Array.from(new Set(historial.map((f) => f.servicios).filter(Boolean))) as string[];
   const ultimoPago = historial.map((f) => f.fechaPago).filter(Boolean).sort().at(-1) ?? null;
+
+  // Ingreso y asignación (afiliado / equipo CS): editable aquí mismo si la factura
+  // está vinculada a un cliente. Las facturas viejas sin cliente_id no lo permiten.
+  const clienteId = factura.clienteId;
+  const [ficha, opciones] = clienteId != null
+    ? await Promise.all([obtenerMembresia(clienteId), opcionesFormulario()])
+    : [null, null];
+  const asignadosIds = new Set(ficha?.asignados.map((a) => a.id) ?? []);
+  const volver = `/trd/clientes/${factura.id}`;
 
   return (
     <main className="cf">
@@ -105,6 +117,54 @@ export default async function FichaClientePage({ params }: { params: Promise<{ i
           </div>
         </form>
       </div>
+
+      <div className="cf-sec-head"><h2>Ingreso y asignación
+        <InfoTip titulo="Ingreso y asignación">Aquí defines la fecha en que entró el cliente, quién lo refirió (afiliado) y qué miembros del equipo lo atienden — sin tener que crear la factura de nuevo. Al guardar, la comisión del afiliado se recalcula para el mes correcto.</InfoTip>
+      </h2></div>
+      {clienteId == null || !opciones || !ficha ? (
+        <div className="cf-card"><p className="cf-hint" style={{ margin: 0 }}>Esta factura todavía no está vinculada a un cliente del maestro, así que no se puede asignar afiliado/equipo. Guarda primero el nombre del cliente arriba para enlazarla.</p></div>
+      ) : (
+        <div className="cf-card">
+          <form action={actualizarAsignacionCliente} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <input type="hidden" name="id" value={clienteId} />
+            <input type="hidden" name="volver" value={volver} />
+            <div className="cf-price-grid" style={{ gridTemplateColumns: "repeat(2, 1fr)" }}>
+              <div className="cf-f">
+                <label>Fecha de ingreso / activación</label>
+                <input type="date" name="fechaActivacion" defaultValue={ficha.fechaActivacion ?? ""} />
+              </div>
+              <div className="cf-f">
+                <label>Referido por afiliado</label>
+                <select name="afiliadoRef" defaultValue={ficha.afiliadoRef ?? ""}>
+                  <option value="">— Directo (sin afiliado) —</option>
+                  {opciones.afiliados.map((a) => (
+                    <option key={a.ref} value={a.ref}>{a.nombre} ({a.tipo})</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="cf-f">
+              <label>Equipo interno asignado (CS)</label>
+              {opciones.colaboradores.length === 0 ? (
+                <span className="cf-hint">No hay colaboradores CS configurados.</span>
+              ) : (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 4 }}>
+                  {opciones.colaboradores.map((col) => (
+                    <label key={col.id} style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 500, color: "var(--text)" }}>
+                      <input type="checkbox" name="asignados" value={col.id} defaultChecked={asignadosIds.has(col.id)} style={{ width: "auto" }} />
+                      {col.nombre}
+                    </label>
+                  ))}
+                </div>
+              )}
+              <span className="cf-hint">Si pones el afiliado en "Directo" se le quita la comisión al afiliado anterior. Deja el equipo sin marcar si no aplica a nadie.</span>
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+              <button type="submit" className="cf-btn cf-btn-primary">Guardar asignación</button>
+            </div>
+          </form>
+        </div>
+      )}
     </main>
   );
 }
