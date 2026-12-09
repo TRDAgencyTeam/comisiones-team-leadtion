@@ -98,6 +98,63 @@ export async function cambiarEstadoContrato(formData: FormData) {
   revalidatePath(`/trd/contratos/${id}`);
 }
 
+/**
+ * Reenvía la solicitud de firma al cliente por correo, REUTILIZANDO el mismo enlace
+ * (token) para que el que ya tenga el cliente siga sirviendo, y reinicia la ventana
+ * de vencimiento a 5 días. No aplica a contratos ya firmados o anulados.
+ */
+export async function reenviarContrato(formData: FormData) {
+  await soloAdmin();
+  const id = Number(formData.get("id"));
+  if (!id) return;
+  const rows = await consulta(
+    `select cliente_nombre, cliente_email, token, estado from public.contrato where id=$1`,
+    [id],
+  );
+  if (!rows.length) return;
+  const c = rows[0]!;
+  const estado = String(c.estado);
+  if (estado === "firmado" || estado === "anulado") {
+    await flash(estado === "firmado" ? "El contrato ya está firmado." : "El contrato está anulado.");
+    redirect(`/trd/contratos/${id}`);
+  }
+  const email = c.cliente_email ? String(c.cliente_email).trim() : "";
+  if (!email) {
+    await flash("Este contrato no tiene correo del cliente; comparte el enlace manualmente.");
+    redirect(`/trd/contratos/${id}`);
+  }
+  if (!emailConfigurado()) {
+    await flash("Falta configurar el correo (RESEND) para poder reenviar.");
+    redirect(`/trd/contratos/${id}`);
+  }
+  // Reutiliza el token existente; si nunca se envió, genera uno nuevo.
+  const token = c.token ? String(c.token) : randomUUID();
+  await consulta(
+    `update public.contrato
+        set estado = case when estado in ('borrador','vencido','visto') then 'enviado' else estado end,
+            token=$2, fecha_envio = coalesce(fecha_envio, now()),
+            fecha_vence = now() + interval '5 days', actualizado_en=now()
+      where id=$1`,
+    [id, token],
+  );
+  const nombre = String(c.cliente_nombre);
+  const enlace = `${BASE_URL}/firmar/${token}`;
+  const { subject, html } = plantillaContratoFirma({
+    nombre: nombre.split(" ")[0] || nombre, titulo: "Contrato de servicio", enlace, venceTexto: "vence en 5 días",
+  });
+  try {
+    await enviarEmail({ to: email, subject, html });
+    await registrarEvento(id, "reenviado", `Contrato reenviado a ${email}`);
+    await flash("Contrato reenviado");
+  } catch {
+    await registrarEvento(id, "correo_error", "No se pudo reenviar el correo (revisar RESEND)");
+    await flash("No se pudo reenviar (revisar el correo).");
+  }
+  revalidatePath("/trd/contratos");
+  revalidatePath(`/trd/contratos/${id}`);
+  redirect(`/trd/contratos/${id}`);
+}
+
 export async function eliminarContrato(formData: FormData) {
   await soloAdmin();
   const id = Number(formData.get("id"));

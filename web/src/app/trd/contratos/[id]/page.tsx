@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { soloAdmin } from "@/lib/sesion";
 import { obtenerContrato, eventosContrato } from "@/lib/contratos";
 import { renderContrato, plantillaNombre, type FirmaContrato } from "@/lib/contrato-plantilla";
-import { cambiarEstadoContrato, eliminarContrato } from "../acciones";
+import { cambiarEstadoContrato, eliminarContrato, reenviarContrato } from "../acciones";
 import { BASE_URL } from "@/lib/email";
 import { ImprimirBtn } from "@/components/ImprimirBtn";
 import { IconoBorrar } from "@/components/Iconos";
@@ -39,6 +39,14 @@ export default async function ContratoDetallePage({ params }: { params: Promise<
         </div>
         <div style={{ display: "inline-flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           {c.estado === "borrador" && <Link href={`/trd/contratos/${c.id}/editar`} className="btn-secondary">Editar</Link>}
+          {c.estado !== "firmado" && c.estado !== "anulado" && c.estado !== "borrador" && (
+            <form action={reenviarContrato}>
+              <input type="hidden" name="id" value={c.id} />
+              <button type="submit" className="btn-primary" title={c.clienteEmail ? `Reenviar el enlace de firma a ${c.clienteEmail}` : "Este contrato no tiene correo del cliente"}>
+                Reenviar al cliente
+              </button>
+            </form>
+          )}
           <ImprimirBtn />
         </div>
       </div>
