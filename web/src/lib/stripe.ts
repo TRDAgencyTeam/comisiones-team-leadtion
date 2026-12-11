@@ -203,6 +203,11 @@ export interface PagoRealMes { mes: string; monto: number; detalle: string }
  * Cada fuente va en su try/catch: si una falla (p. ej. Search no soporta el campo),
  * se usan las demás. Así se capturan pagos como el inicial de reactivación ($497) que
  * Stripe muestra como "Pago relacionado como invitado" y no cuelga del customer.
+ *
+ * Los correos para las fuentes 2 y 3 se toman de la UNIÓN de: el correo que venga de la
+ * plataforma + el correo del PROPIO customer en Stripe. Esto es clave cuando la plataforma
+ * no tiene correo ("sin correo"): Stripe sí lo tiene en la ficha del cliente, así que el
+ * pago "invitado" se captura igual sin depender del dato interno.
  */
 async function cargosCrudosCliente(
   s: Stripe, customerId: string, email?: string | null,
@@ -220,8 +225,17 @@ async function cargosCrudosCliente(
   };
   // 1) cargos del customer
   try { await listarPorCustomer(customerId); } catch { /* sigue con las demás fuentes */ }
-  const correo = (email ?? "").trim().toLowerCase();
-  if (correo) {
+
+  // Reúne correos: el de la plataforma + el del propio customer en Stripe.
+  const correos = new Set<string>();
+  const anadirCorreo = (e?: string | null) => { const c = (e ?? "").trim().toLowerCase(); if (c) correos.add(c); };
+  anadirCorreo(email);
+  try {
+    const c = await s.customers.retrieve(customerId);
+    if (c && !("deleted" in c && c.deleted)) anadirCorreo((c as Stripe.Customer).email);
+  } catch { /* si no se puede leer el customer, usa el correo que venga (si viene) */ }
+
+  for (const correo of correos) {
     // 2) otros customers con el mismo correo
     try {
       const custs = await s.customers.list({ email: correo, limit: 100 });
@@ -230,16 +244,18 @@ async function cargosCrudosCliente(
         try { await listarPorCustomer(c.id); } catch { /* ignora ese customer */ }
       }
     } catch { /* ignora */ }
-    // 3) cargos "invitado" por correo (Search API; puede no soportar el campo)
-    try {
-      let page: string | undefined;
-      for (let i = 0; i < 5; i++) {
-        const res = await s.charges.search({ query: `billing_details.email:"${correo}"`, limit: 100, ...(page ? { page } : {}) });
-        agregar(res.data);
-        if (!res.has_more || !res.next_page) break;
-        page = res.next_page;
-      }
-    } catch { /* Search no disponible/soportado: se omite */ }
+    // 3) cargos "invitado" por correo (Search API; probamos varios campos por si uno no está soportado)
+    for (const campo of ["billing_details.email", "receipt_email"]) {
+      try {
+        let page: string | undefined;
+        for (let i = 0; i < 5; i++) {
+          const res = await s.charges.search({ query: `${campo}:"${correo}"`, limit: 100, ...(page ? { page } : {}) });
+          agregar(res.data);
+          if (!res.has_more || !res.next_page) break;
+          page = res.next_page;
+        }
+      } catch { /* ese campo no está soportado por Search: se omite */ }
+    }
   }
   return [...porId.values()];
 }
