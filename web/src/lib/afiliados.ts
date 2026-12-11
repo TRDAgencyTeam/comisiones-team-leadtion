@@ -160,3 +160,89 @@ export async function cargarResumen(now = new Date()): Promise<{
   return { base, afiliados, clientes };
 }
 
+// ──────────────────────────────────────────────────────────────────────────────
+// Historial de comisiones (devengo mes a mes) con detalle de pago real, para las
+// fichas de afiliado y de cliente: cada cliente referido genera 3 comisiones (mes
+// 0,1,2); aquí se les pega la fecha y el monto REAL pagado de pagos_afiliados.
+// ──────────────────────────────────────────────────────────────────────────────
+
+export interface ComisionDetalle extends FilaComision {
+  fechaPago: string | null;   // 'YYYY-MM-DD' si ya se pagó
+  montoPagado: number | null; // monto real registrado al pagar
+}
+export interface GrupoClienteComision {
+  clienteRef: string; clienteNombre: string; fechaInicio: string | null;
+  afiliadoRef: string; afiliadoNombre: string; tipo: "agencia" | "partner";
+  filas: ComisionDetalle[]; totalDevengado: number; totalPagado: number; pagadas: number;
+}
+
+/** Detalle de pagos reales por (cliente_ref, mes_num): fecha + monto. */
+async function detallePagosAfiliados(): Promise<Map<string, { fecha: string | null; monto: number | null }>> {
+  const rows = await consulta(
+    `select cliente_ref, mes_num, to_char(fecha_pago,'YYYY-MM-DD') fecha, monto from public.pagos_afiliados`,
+  );
+  const m = new Map<string, { fecha: string | null; monto: number | null }>();
+  for (const r of rows) {
+    m.set(`${String(r.cliente_ref)}#${Number(r.mes_num)}`, {
+      fecha: r.fecha ? String(r.fecha) : null,
+      monto: r.monto === null ? null : Number(r.monto),
+    });
+  }
+  return m;
+}
+
+/** Todas las comisiones (3 meses/cliente) con fecha y monto reales de pago. */
+export async function comisionesConDetalle(now = new Date()): Promise<{ base: Base; filas: ComisionDetalle[] }> {
+  const [base, det] = await Promise.all([cargarBase(), detallePagosAfiliados()]);
+  const filas = getAllComisiones(base.afiliados, base.clientes, base.servicios, base.pagos, now).map((f) => {
+    const d = det.get(`${f.clienteRef}#${f.mesIdx}`);
+    return { ...f, fechaPago: d?.fecha ?? null, montoPagado: d?.monto ?? null };
+  });
+  return { base, filas };
+}
+
+/** Agrupa filas de comisión por cliente (ordenadas por mes), con totales. */
+export function agruparComisionesPorCliente(filas: ComisionDetalle[]): GrupoClienteComision[] {
+  const porRef = new Map<string, GrupoClienteComision>();
+  for (const f of filas) {
+    let g = porRef.get(f.clienteRef);
+    if (!g) {
+      g = {
+        clienteRef: f.clienteRef, clienteNombre: f.clienteNombre, fechaInicio: null,
+        afiliadoRef: f.afiliadoRef, afiliadoNombre: f.afiliadoNombre, tipo: f.tipo,
+        filas: [], totalDevengado: 0, totalPagado: 0, pagadas: 0,
+      };
+      porRef.set(f.clienteRef, g);
+    }
+    g.filas.push(f);
+    g.totalDevengado = round2(g.totalDevengado + f.monto);
+    if (f.pagado) { g.totalPagado = round2(g.totalPagado + (f.montoPagado ?? f.monto)); g.pagadas += 1; }
+  }
+  for (const g of porRef.values()) g.filas.sort((a, b) => a.mesIdx - b.mesIdx);
+  return [...porRef.values()];
+}
+
+/** Historial de comisiones de UN afiliado, agrupado por cliente. */
+export async function historialComisionesAfiliado(ref: string, now = new Date()): Promise<GrupoClienteComision[]> {
+  const { base, filas } = await comisionesConDetalle(now);
+  const grupos = agruparComisionesPorCliente(filas.filter((f) => f.afiliadoRef === ref));
+  // completa fechaInicio desde la base
+  for (const g of grupos) {
+    const cl = base.clientes.find((c) => c.ref === g.clienteRef);
+    g.fechaInicio = cl?.fechaInicio ?? null;
+  }
+  // más recientes primero por fecha de inicio
+  return grupos.sort((a, b) => (b.filas[0]?.mes ?? "").localeCompare(a.filas[0]?.mes ?? ""));
+}
+
+/** Historial de comisiones de UN cliente referido (por su ref de afiliados). */
+export async function historialComisionesCliente(clienteRef: string, now = new Date()): Promise<GrupoClienteComision | null> {
+  const { base, filas } = await comisionesConDetalle(now);
+  const grupos = agruparComisionesPorCliente(filas.filter((f) => f.clienteRef === clienteRef));
+  if (grupos.length === 0) return null;
+  const g = grupos[0]!;
+  const cl = base.clientes.find((c) => c.ref === clienteRef);
+  g.fechaInicio = cl?.fechaInicio ?? null;
+  return g;
+}
+

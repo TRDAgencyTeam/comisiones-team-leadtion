@@ -51,7 +51,7 @@ export default async function ClientesAfiliadosPage({
       <div className="perfil-grid">
         {lista.map((c) => (
           <div key={c.ref} className="cliente-card">
-            <div className="cliente-nombre">{c.nombre}</div>
+            <div className="cliente-nombre"><Link href={`/afiliados/clientes/${c.ref}`} className="link-cliente">{c.nombre}</Link></div>
             <div className="cliente-meta">
               Traído por{" "}
               <Link href={`/afiliados/afiliados/${c.afiliadoRef}`} className="link-cliente">{c.afiliadoNombre}</Link>{" "}

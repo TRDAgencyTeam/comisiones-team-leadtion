@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { cargarResumen, SRV_LABELS } from "@/lib/afiliados";
+import { cargarResumen, SRV_LABELS, historialComisionesAfiliado } from "@/lib/afiliados";
 import { editarAfiliado } from "../../acciones";
 
 export const dynamic = "force-dynamic";
 
 const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
+const MESES_C = ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
+const mesCorto = (mesISO: string) => { const [y, m] = mesISO.split("-").map(Number); return `${MESES_C[(m ?? 1) - 1]} ${y}`; };
 
 export default async function PerfilAfiliadoPage({
   params,
@@ -21,6 +23,10 @@ export default async function PerfilAfiliadoPage({
   if (!a) notFound();
 
   const susClientes = clientes.filter((c) => c.afiliadoRef === ref).sort((x, y) => y.totalPagado - x.totalPagado);
+  const historial = await historialComisionesAfiliado(ref);
+  const totDevengado = historial.reduce((s, g) => s + g.totalDevengado, 0);
+  const totPagado = historial.reduce((s, g) => s + g.totalPagado, 0);
+  const totPend = Math.round((totDevengado - totPagado) * 100) / 100;
 
   return (
     <main className="wrap">
@@ -93,6 +99,49 @@ export default async function PerfilAfiliadoPage({
               </div>
             ))}
           </div>
+        )}
+      </section>
+
+      <section className="card">
+        <div className="card-head">
+          <span className="who">Historial de comisiones · por cliente</span>
+          <div className="totales">
+            <span className="t-pendiente">Pendiente <b>{usd(totPend)}</b></span>
+            <span className="t-pagado">Pagado <b>{usd(totPagado)}</b></span>
+          </div>
+        </div>
+        {historial.length === 0 ? (
+          <p className="empty">Aún no hay comisiones devengadas.</p>
+        ) : (
+          historial.map((g) => (
+            <div key={g.clienteRef} style={{ marginBottom: 14 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: 6, marginBottom: 4 }}>
+                <b>{g.clienteNombre}</b>
+                <span className="td-concepto">Inicio {g.fechaInicio ?? "—"} · Devengado {usd(g.totalDevengado)} · Pagado {usd(g.totalPagado)} ({g.pagadas}/3)</span>
+              </div>
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr><th>Mes</th><th>Concepto</th><th className="num">Monto</th><th>Estado</th></tr>
+                  </thead>
+                  <tbody>
+                    {g.filas.map((f) => (
+                      <tr key={f.mesIdx}>
+                        <td>{mesCorto(f.mes)}</td>
+                        <td className="td-concepto">{f.concepto}</td>
+                        <td className="num">{usd(f.monto)}</td>
+                        <td>
+                          {f.pagado
+                            ? <span className="estado-pagado">✓ Pagado{f.fechaPago ? ` · ${f.fechaPago}` : ""}{f.montoPagado != null && Math.abs(f.montoPagado - f.monto) >= 0.01 ? ` (${usd(f.montoPagado)})` : ""}</span>
+                            : <span className="estado-pendiente">Pendiente</span>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ))
         )}
       </section>
     </main>

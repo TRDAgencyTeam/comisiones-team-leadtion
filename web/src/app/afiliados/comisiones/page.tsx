@@ -19,9 +19,14 @@ function tresMeses(now: Date, offsetInicial: number): string[] {
   return out;
 }
 
-export default async function ComisionesAfiliadosPage({ searchParams }: { searchParams: Promise<{ periodo?: string }> }) {
+export default async function ComisionesAfiliadosPage({ searchParams }: { searchParams: Promise<{ b?: string; periodo?: string }> }) {
   const sp = await searchParams;
-  const periodo = sp.periodo === "anterior" ? "anterior" : "actual";
+  // b = desfase de bloques de 3 meses respecto al actual (0 = en curso, -1 = trimestre
+  // anterior, -2 = el de antes, +1 = siguiente…). Compatibilidad: ?periodo=anterior => b=-1.
+  let b = Number.parseInt(sp.b ?? "", 10);
+  if (!Number.isFinite(b)) b = sp.periodo === "anterior" ? -1 : 0;
+  b = Math.max(-16, Math.min(8, b)); // tope de seguridad (±años)
+
   let filas: FilaComision[] | null = null;
   let error: string | null = null;
   try {
@@ -32,19 +37,29 @@ export default async function ComisionesAfiliadosPage({ searchParams }: { search
 
   const now = new Date();
   const mesAhora = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-  // En curso = actual + siguientes 2; Anterior = los 3 meses previos (más nuevo primero).
-  const meses = periodo === "anterior" ? tresMeses(now, -3).reverse() : tresMeses(now, 0);
+  // Bloque de 3 meses desde el desfase. El bloque en curso va ascendente (mes actual
+  // primero); los pasados, descendente (el más nuevo arriba).
+  const base3 = tresMeses(now, 3 * b);
+  const meses = b < 0 ? [...base3].reverse() : base3;
+  const rango = `${mesLargo(base3[0]!)} – ${mesLargo(base3[2]!)}`;
+  const etiqueta = b === 0 ? "Trimestre en curso" : b === -1 ? "Trimestre anterior" : rango;
 
   return (
     <main className="wrap">
       <header className="page">
         <h1>Comisiones de afiliados</h1>
-        <p>Las comisiones se pagan por mes. Elige el trimestre que quieres revisar.</p>
+        <p>Las comisiones se pagan por mes. Usa las flechas para revisar cualquier trimestre.</p>
       </header>
 
       <div className="per-toggle">
-        <Link href="/afiliados/comisiones" className={periodo === "actual" ? "on" : ""}>Trimestre en curso</Link>
-        <Link href="/afiliados/comisiones?periodo=anterior" className={periodo === "anterior" ? "on" : ""}>Trimestre anterior</Link>
+        <Link href="/afiliados/comisiones?b=0" className={b === 0 ? "on" : ""}>Trimestre en curso</Link>
+        <Link href="/afiliados/comisiones?b=-1" className={b === -1 ? "on" : ""}>Trimestre anterior</Link>
+      </div>
+
+      <div className="per-nav" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, margin: "10px 0" }}>
+        <Link href={`/afiliados/comisiones?b=${b - 1}`} className="btn-pagar" style={{ textDecoration: "none" }}>◀ Más antiguo</Link>
+        <span className="who" style={{ fontWeight: 600 }}>{etiqueta}{b !== 0 && b !== -1 ? "" : ` · ${rango}`}</span>
+        <Link href={`/afiliados/comisiones?b=${b + 1}`} className="btn-pagar" style={{ textDecoration: "none", visibility: b >= 8 ? "hidden" : "visible" }}>Más reciente ▶</Link>
       </div>
 
       {error && <div className="card"><strong>No se pudo cargar.</strong><p className="empty">{error}</p></div>}

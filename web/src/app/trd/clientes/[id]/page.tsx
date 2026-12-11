@@ -10,6 +10,7 @@ import { ServiciosEditor } from "@/components/ServiciosEditor";
 import { editarFactura } from "../acciones";
 import { opcionesFormulario, obtenerMembresia } from "@/lib/membresias";
 import { actualizarAsignacionCliente } from "@/app/membresias/acciones";
+import { historialComisionesCliente } from "@/lib/afiliados";
 import { InfoTip } from "@/components/InfoTip";
 
 export const metadata = { title: "Ficha de cliente" };
@@ -43,6 +44,8 @@ export default async function FichaClientePage({ params }: { params: Promise<{ i
     : [null, null];
   const asignadosIds = new Set(ficha?.asignados.map((a) => a.id) ?? []);
   const volver = `/trd/clientes/${factura.id}`;
+  // Comisiones que este cliente le ha generado a su afiliado (si aplica).
+  const comAfiliado = clienteId != null ? await historialComisionesCliente(`cl-mem-${clienteId}`) : null;
 
   return (
     <main className="cf">
@@ -164,6 +167,37 @@ export default async function FichaClientePage({ params }: { params: Promise<{ i
             </div>
           </form>
         </div>
+      )}
+
+      {comAfiliado && (
+        <>
+          <div className="cf-sec-head"><h2>Comisiones generadas para el afiliado
+            <InfoTip titulo="Comisiones del afiliado">Lo que este cliente le ha representado en comisión a su afiliado ({comAfiliado.afiliadoNombre}): 3 meses desde su ingreso. Verde = ya pagado.</InfoTip>
+          </h2></div>
+          <div className="cf-card">
+            <p className="cf-hint" style={{ marginTop: 0 }}>
+              Afiliado: <b>{comAfiliado.afiliadoNombre}</b> · Devengado {usd(comAfiliado.totalDevengado)} · Pagado {usd(comAfiliado.totalPagado)} ({comAfiliado.pagadas}/3)
+              {" · "}<Link href={`/afiliados/clientes/${comAfiliado.clienteRef}`} className="link-ver">ver ficha en Afiliados →</Link>
+            </p>
+            <div className="cf-table-wrap">
+              <table className="cf-table" style={{ minWidth: 0 }}>
+                <thead><tr><th>Mes</th><th>Concepto</th><th className="r">Monto</th><th>Estado</th></tr></thead>
+                <tbody>
+                  {comAfiliado.filas.map((f) => (
+                    <tr key={f.mesIdx}>
+                      <td>{nombreMes(f.mes + "-01")}</td>
+                      <td className="srv">{f.concepto}</td>
+                      <td className="r">{usd(f.monto)}</td>
+                      <td>{f.pagado
+                        ? <span className="conc-badge ok">✓ Pagado{f.fechaPago ? ` · ${f.fechaPago}` : ""}</span>
+                        : <span className="conc-badge warn">Pendiente</span>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
       )}
     </main>
   );
