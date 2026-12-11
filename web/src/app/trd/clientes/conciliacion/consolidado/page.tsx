@@ -2,6 +2,7 @@ import Link from "next/link";
 import { soloAdmin } from "@/lib/sesion";
 import { vistaConsolidadoReal, type FilaConsolidado } from "@/lib/conciliacion";
 import { InfoTip } from "@/components/InfoTip";
+import { sincronizarCorreosStripe } from "./acciones";
 
 export const metadata = { title: "Consolidado real (Stripe)" };
 export const dynamic = "force-dynamic";
@@ -70,6 +71,9 @@ export default async function ConsolidadoPage() {
           </h1>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
+          <form action={sincronizarCorreosStripe}>
+            <button type="submit" className="cf-btn">Sincronizar correos desde Stripe</button>
+          </form>
           <Link href="/trd/clientes/conciliacion/historial" className="cf-btn cf-btn-ghost">Historial por cliente</Link>
           <Link href="/trd/clientes/conciliacion" className="cf-btn cf-btn-ghost">← Conciliación</Link>
         </div>
