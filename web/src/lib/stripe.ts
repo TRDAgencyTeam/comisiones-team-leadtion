@@ -196,43 +196,90 @@ const intervaloAMes = (interval: string | undefined, count: number | undefined):
 export interface PagoRealMes { mes: string; monto: number; detalle: string }
 
 /**
- * Pagos REALES de un customer en Stripe, agrupados por mes (solo cobros exitosos).
+ * Reúne TODOS los cargos reales de un cliente, deduplicados por id, desde 3 fuentes:
+ *   1) cargos pegados a su customer id;
+ *   2) cargos de OTROS customers con el mismo correo (checkout invitado que creó customer);
+ *   3) cargos "invitado" sin customer, cruzados por correo vía Search API.
+ * Cada fuente va en su try/catch: si una falla (p. ej. Search no soporta el campo),
+ * se usan las demás. Así se capturan pagos como el inicial de reactivación ($497) que
+ * Stripe muestra como "Pago relacionado como invitado" y no cuelga del customer.
+ */
+async function cargosCrudosCliente(
+  s: Stripe, customerId: string, email?: string | null,
+): Promise<Stripe.Charge[]> {
+  const porId = new Map<string, Stripe.Charge>();
+  const agregar = (chs: Stripe.Charge[]) => { for (const ch of chs) porId.set(ch.id, ch); };
+  const listarPorCustomer = async (cid: string) => {
+    let startingAfter: string | undefined;
+    for (let pagina = 0; pagina < 10; pagina++) {
+      const res = await s.charges.list({ customer: cid, limit: 100, ...(startingAfter ? { starting_after: startingAfter } : {}) });
+      agregar(res.data);
+      if (!res.has_more || res.data.length === 0) break;
+      startingAfter = res.data[res.data.length - 1]!.id;
+    }
+  };
+  // 1) cargos del customer
+  try { await listarPorCustomer(customerId); } catch { /* sigue con las demás fuentes */ }
+  const correo = (email ?? "").trim().toLowerCase();
+  if (correo) {
+    // 2) otros customers con el mismo correo
+    try {
+      const custs = await s.customers.list({ email: correo, limit: 100 });
+      for (const c of custs.data) {
+        if (c.id === customerId) continue;
+        try { await listarPorCustomer(c.id); } catch { /* ignora ese customer */ }
+      }
+    } catch { /* ignora */ }
+    // 3) cargos "invitado" por correo (Search API; puede no soportar el campo)
+    try {
+      let page: string | undefined;
+      for (let i = 0; i < 5; i++) {
+        const res = await s.charges.search({ query: `billing_details.email:"${correo}"`, limit: 100, ...(page ? { page } : {}) });
+        agregar(res.data);
+        if (!res.has_more || !res.next_page) break;
+        page = res.next_page;
+      }
+    } catch { /* Search no disponible/soportado: se omite */ }
+  }
+  return [...porId.values()];
+}
+
+/**
+ * Pagos REALES de un cliente en Stripe, agrupados por mes (solo cobros exitosos).
  * EXCLUYE las auto-recargas de API WhatsApp (<= recargaMax o patrón) y las
  * verificaciones 3DS/tarjeta (<= $1). Devuelve los pagos de productos reales
  * (membresía, reactivación, agente IA, etc.) para reconstruir el historial.
+ * `email` permite capturar pagos "invitado" que no cuelgan del customer (ver arriba).
  */
 export async function pagosRealesCliente(
   customerId: string,
   recargaMax = 15,
   recargaPatron?: string | null,
+  email?: string | null,
 ): Promise<{ meses: PagoRealMes[]; total: number }> {
   const s = getStripe();
   let recargaRe: RegExp | null = null;
   try { if (recargaPatron) recargaRe = new RegExp(recargaPatron, "i"); } catch { recargaRe = null; }
   const limpiar = (d: string) => d.replace(/^\s*\d+\s*[×x]\s*/i, "").replace(/\s*\(at\s+\$?[\d.,]+\s*\/\s*\w+\)/i, "").trim();
   const porMes = new Map<string, { monto: number; conceptos: Set<string> }>();
+  let cargos: Stripe.Charge[];
   try {
-    let startingAfter: string | undefined;
-    for (let pagina = 0; pagina < 10; pagina++) {
-      const res = await s.charges.list({ customer: customerId, limit: 100, ...(startingAfter ? { starting_after: startingAfter } : {}) });
-      for (const ch of res.data) {
-        if (ch.status !== "succeeded" || !ch.paid || ch.refunded) continue;
-        const monto = (ch.amount_captured || ch.amount || 0) / 100;
-        const desc = ch.description || "";
-        if (monto <= 1) continue;                                   // verificación 3DS / tarjeta
-        if (monto <= recargaMax) continue;                          // auto-recarga API ($10/$12)
-        if (recargaRe && desc && recargaRe.test(desc.toLowerCase())) continue;
-        const mes = new Date(ch.created * 1000).toISOString().slice(0, 7);
-        const cur = porMes.get(mes) ?? { monto: 0, conceptos: new Set<string>() };
-        cur.monto += monto;
-        if (desc) cur.conceptos.add(limpiar(desc));
-        porMes.set(mes, cur);
-      }
-      if (!res.has_more || res.data.length === 0) break;
-      startingAfter = res.data[res.data.length - 1]!.id;
-    }
+    cargos = await cargosCrudosCliente(s, customerId, email);
   } catch {
     return { meses: [], total: 0 };
+  }
+  for (const ch of cargos) {
+    if (ch.status !== "succeeded" || !ch.paid || ch.refunded) continue;
+    const monto = (ch.amount_captured || ch.amount || 0) / 100;
+    const desc = ch.description || "";
+    if (monto <= 1) continue;                                   // verificación 3DS / tarjeta
+    if (monto <= recargaMax) continue;                          // auto-recarga API ($10/$12)
+    if (recargaRe && desc && recargaRe.test(desc.toLowerCase())) continue;
+    const mes = new Date(ch.created * 1000).toISOString().slice(0, 7);
+    const cur = porMes.get(mes) ?? { monto: 0, conceptos: new Set<string>() };
+    cur.monto += monto;
+    if (desc) cur.conceptos.add(limpiar(desc));
+    porMes.set(mes, cur);
   }
   const meses = [...porMes.entries()]
     .map(([mes, v]) => ({ mes, monto: Math.round(v.monto * 100) / 100, detalle: [...v.conceptos].join(", ") }))

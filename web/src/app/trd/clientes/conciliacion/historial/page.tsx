@@ -18,9 +18,9 @@ export default async function HistorialStripePage({ searchParams }: { searchPara
   const sel = Number(sp?.cliente) || null;
 
   const clientes = await consulta(
-    `select id, nombre, coalesce(stripe_customer_id,'') scid from public.clientes
+    `select id, nombre, coalesce(stripe_customer_id,'') scid, coalesce(email,'') email from public.clientes
       where stripe_customer_id is not null order by nombre`,
-  ) as { id: number; nombre: string; scid: string }[];
+  ) as { id: number; nombre: string; scid: string; email: string }[];
 
   const cfg = stripeConfigurado();
   const cli = sel ? clientes.find((c) => Number(c.id) === sel) : null;
@@ -31,7 +31,7 @@ export default async function HistorialStripePage({ searchParams }: { searchPara
   if (cli && cli.scid && cfg) {
     const c2 = await consulta(`select coalesce(recarga_monto_max,15)::float rm, recarga_patron from public.config_dunning limit 1`);
     const [r, p] = await Promise.all([
-      pagosRealesCliente(cli.scid, c2.length ? Number(c2[0]!.rm) : 15, c2[0]?.recarga_patron ? String(c2[0]!.recarga_patron) : null),
+      pagosRealesCliente(cli.scid, c2.length ? Number(c2[0]!.rm) : 15, c2[0]?.recarga_patron ? String(c2[0]!.recarga_patron) : null, cli.email || null),
       historialMensualCliente(Number(cli.id)),
     ]);
     real = r;

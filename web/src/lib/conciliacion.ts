@@ -1,6 +1,7 @@
 import "server-only";
 import { consulta } from "@/lib/db";
-import { listarSuscripciones, listarSchedulesProgramadas, stripeConfigurado, normalizarNombre } from "@/lib/stripe";
+import { listarSuscripciones, listarSchedulesProgramadas, stripeConfigurado, normalizarNombre, pagosRealesCliente } from "@/lib/stripe";
+import { historialMensualCliente } from "@/lib/pnl";
 import { cobrosPorCliente } from "@/lib/cobros";
 import { mesHoyISO } from "@/lib/fecha";
 
@@ -368,4 +369,95 @@ export async function vistaConciliacionLeadtion(): Promise<VistaConcLeadtion> {
     montoStripe: money(filas.reduce((s, f) => s + (f.subMonto ?? 0), 0)),
   };
   return { configurado: true, filas, subsSinVincular, revendidas, clientesParaVincular, resumen };
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Consolidado real (solo lectura): compara, para TODOS los clientes vinculados a
+// Stripe, el total que muestra HOY la plataforma (proyección/real) contra el total
+// REAL pagado en Stripe (suscripciones + servicios, sin recargas de API). Pensado
+// para revisar en un solo cuadro antes de aplicar la consolidación — NO modifica nada.
+// ──────────────────────────────────────────────────────────────────────────────
+
+export interface MesConsolidado { mes: string; plataforma: number; stripe: number; detalle: string }
+export interface FilaConsolidado {
+  clienteId: number;
+  nombre: string;
+  email: string | null;
+  stripeCustomerId: string;
+  plataformaTotal: number;
+  stripeTotal: number;
+  delta: number;            // stripeTotal - plataformaTotal (lo que cambiaría)
+  meses: MesConsolidado[];  // unión de meses de ambos lados, para el detalle
+  error: boolean;           // true si no se pudo leer Stripe de este cliente
+}
+export interface VistaConsolidado {
+  configurado: boolean;
+  filas: FilaConsolidado[];
+  resumen: { total: number; conDiferencia: number; sumaPlataforma: number; sumaStripe: number; errores: number };
+}
+
+/** Ejecuta tareas con concurrencia limitada (evita ráfagas que pasen el rate-limit de Stripe). */
+async function enLotes<T, R>(items: T[], limite: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let i = 0;
+  const workers = Array.from({ length: Math.min(limite, items.length) }, async () => {
+    while (i < items.length) {
+      const idx = i++;
+      out[idx] = await fn(items[idx]!);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+export async function vistaConsolidadoReal(): Promise<VistaConsolidado> {
+  if (!stripeConfigurado()) {
+    return { configurado: false, filas: [], resumen: { total: 0, conDiferencia: 0, sumaPlataforma: 0, sumaStripe: 0, errores: 0 } };
+  }
+  const cfg = await consulta(`select coalesce(recarga_monto_max,15)::float rm, recarga_patron from public.config_dunning limit 1`);
+  const recargaMax = cfg.length ? Number(cfg[0]!.rm) : 15;
+  const patron = cfg[0]?.recarga_patron ? String(cfg[0]!.recarga_patron) : null;
+
+  const clientes = await consulta(
+    `select id, nombre, coalesce(stripe_customer_id,'') scid, coalesce(email,'') email
+       from public.clientes where stripe_customer_id is not null and coalesce(stripe_customer_id,'') <> '' order by nombre`,
+  ) as { id: number; nombre: string; scid: string; email: string }[];
+
+  const filas = await enLotes(clientes, 6, async (c): Promise<FilaConsolidado> => {
+    let stripeTotal = 0; let stripeMeses: { mes: string; monto: number; detalle: string }[] = []; let error = false;
+    try {
+      const r = await pagosRealesCliente(c.scid, recargaMax, patron, c.email || null);
+      stripeTotal = r.total; stripeMeses = r.meses;
+    } catch { error = true; }
+    let plat: { mes: string; valor: number; concepto: string }[] = [];
+    try {
+      const h = await historialMensualCliente(Number(c.id));
+      plat = h.map((x) => ({ mes: x.mes, valor: x.valor, concepto: x.concepto }));
+    } catch { /* sin historial */ }
+    const plataformaTotal = money(plat.reduce((s, p) => s + p.valor, 0));
+    const stripeMap = new Map(stripeMeses.map((m) => [m.mes, m]));
+    const platMap = new Map(plat.map((p) => [p.mes, p]));
+    const mesesSet = new Set<string>([...stripeMap.keys(), ...platMap.keys()]);
+    const meses: MesConsolidado[] = [...mesesSet].sort().map((m) => ({
+      mes: m,
+      plataforma: money(platMap.get(m)?.valor ?? 0),
+      stripe: money(stripeMap.get(m)?.monto ?? 0),
+      detalle: stripeMap.get(m)?.detalle || platMap.get(m)?.concepto || "",
+    }));
+    return {
+      clienteId: Number(c.id), nombre: c.nombre, email: c.email || null, stripeCustomerId: c.scid,
+      plataformaTotal, stripeTotal: money(stripeTotal), delta: money(stripeTotal - plataformaTotal), meses, error,
+    };
+  });
+
+  // Mayor diferencia primero (los errores al final).
+  filas.sort((a, b) => Number(a.error) - Number(b.error) || Math.abs(b.delta) - Math.abs(a.delta));
+  const resumen = {
+    total: filas.length,
+    conDiferencia: filas.filter((f) => !f.error && Math.abs(f.delta) >= 1).length,
+    sumaPlataforma: money(filas.reduce((s, f) => s + f.plataformaTotal, 0)),
+    sumaStripe: money(filas.reduce((s, f) => s + f.stripeTotal, 0)),
+    errores: filas.filter((f) => f.error).length,
+  };
+  return { configurado: true, filas, resumen };
 }

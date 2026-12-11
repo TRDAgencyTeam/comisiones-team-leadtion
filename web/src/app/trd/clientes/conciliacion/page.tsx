@@ -72,6 +72,7 @@ export default async function ConciliacionPage() {
           </h1>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
+          <Link href="/trd/clientes/conciliacion/consolidado" className="cf-btn cf-btn-ghost">Consolidado real (todos)</Link>
           <Link href="/trd/clientes/conciliacion/historial" className="cf-btn cf-btn-ghost">Historial real (Stripe)</Link>
           <form action={vincularStripeAuto}>
             <button type="submit" className="cf-btn">Vincular con Stripe automáticamente</button>

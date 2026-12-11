@@ -16,15 +16,16 @@ export async function importarHistorialCliente(formData: FormData) {
   await soloAdmin();
   const clienteId = Number(formData.get("clienteId"));
   if (!Number.isFinite(clienteId) || clienteId <= 0) { await flash("Cliente inválido"); return; }
-  const row = await consulta(`select coalesce(stripe_customer_id,'') scid from public.clientes where id=$1`, [clienteId]);
+  const row = await consulta(`select coalesce(stripe_customer_id,'') scid, coalesce(email,'') email from public.clientes where id=$1`, [clienteId]);
   const scid = row[0]?.scid ? String(row[0]!.scid) : "";
+  const correo = row[0]?.email ? String(row[0]!.email) : null;
   if (!scid) { await flash("Ese cliente no está vinculado a Stripe"); return; }
 
   const cfg = await consulta(`select coalesce(recarga_monto_max,15)::float rm, recarga_patron from public.config_dunning limit 1`);
   const recargaMax = cfg.length ? Number(cfg[0]!.rm) : 15;
   const patron = cfg[0]?.recarga_patron ? String(cfg[0]!.recarga_patron) : null;
 
-  const { meses } = await pagosRealesCliente(scid, recargaMax, patron);
+  const { meses } = await pagosRealesCliente(scid, recargaMax, patron, correo);
   if (meses.length === 0) { await flash("No se encontraron pagos reales en Stripe (solo recargas o ninguno)"); return; }
 
   for (const m of meses) {
