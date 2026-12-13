@@ -272,15 +272,20 @@ export async function recomputarPagosDeCliente(clienteId: number) {
   for (const mes of garantiaMes) if (!porMes.has(mes)) porMes.set(mes, { valor: 0, origen: "servicio" });
   for (const [mes, v] of ventaMes) porMes.set(mes, { valor: v, origen: "servicio" });
 
-  // Si está cancelado, no persistir cobros después del último mes cobrado (corte-consciente):
-  // si canceló antes del corte de un mes, ese mes no se cobra.
+  // Si está cancelado o PAUSADO, no persistir cobros después del último mes cobrado
+  // (corte-consciente): si la baja (cancelación o pausa) fue antes del corte de un mes,
+  // ese mes no se cobra. Igual que el historial en pnl.ts (bajaIso = cancel ?? pausa).
   const cliRows = await consulta(
-    `select to_char(fecha_activacion,'YYYY-MM-DD') act, to_char(fecha_cancelacion,'YYYY-MM-DD') cancel from public.clientes where id=$1`,
+    `select to_char(fecha_activacion,'YYYY-MM-DD') act,
+            to_char(fecha_cancelacion,'YYYY-MM-DD') cancel,
+            to_char(fecha_pausa,'YYYY-MM-DD') pausa
+       from public.clientes where id=$1`,
     [clienteId],
   );
+  const bajaIso = (cliRows[0]?.cancel as string) ?? (cliRows[0]?.pausa as string) ?? null;
   const ultimoCobrado = ultimoMesCobrado(
     (cliRows[0]?.act as string) ?? null,
-    (cliRows[0]?.cancel as string) ?? null,
+    bajaIso,
   );
 
   for (const [mes, { valor, origen }] of porMes) {
