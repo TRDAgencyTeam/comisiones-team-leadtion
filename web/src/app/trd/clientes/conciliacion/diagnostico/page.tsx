@@ -2,6 +2,7 @@ import Link from "next/link";
 import { soloAdmin } from "@/lib/sesion";
 import { consulta } from "@/lib/db";
 import { diagnosticoStripeCliente, type FuenteDiag, type CargoDiag } from "@/lib/stripe";
+import { registrarPagoManual, borrarPagoManual } from "./acciones";
 
 export const metadata = { title: "Diagnóstico Stripe" };
 export const dynamic = "force-dynamic";
@@ -55,9 +56,17 @@ export default async function DiagnosticoPage({ searchParams }: { searchParams: 
   const clienteId = Number(cid);
 
   let nombre = ""; let scid = ""; let email: string | null = null;
-  if (Number.isFinite(clienteId) && clienteId > 0) {
+  let manuales: { mes: string; valor: number; origen: string; detalle: string | null }[] = [];
+  const hayCliente = Number.isFinite(clienteId) && clienteId > 0;
+  if (hayCliente) {
     const r = await consulta(`select nombre, coalesce(stripe_customer_id,'') scid, email from public.clientes where id=$1`, [clienteId]);
     if (r.length) { nombre = String(r[0]!.nombre); scid = String(r[0]!.scid); email = r[0]!.email ? String(r[0]!.email) : null; }
+    const pm = await consulta(
+      `select to_char(mes,'YYYY-MM') mes, valor::float valor, origen, detalle
+         from public.pagos_mensuales where cliente_id=$1 and origen in ('manual','stripe') order by mes`,
+      [clienteId],
+    );
+    manuales = pm.map((p) => ({ mes: String(p.mes), valor: Number(p.valor), origen: String(p.origen), detalle: p.detalle ? String(p.detalle) : null }));
   }
 
   const diag = scid ? await diagnosticoStripeCliente(scid, email) : null;
@@ -74,6 +83,57 @@ export default async function DiagnosticoPage({ searchParams }: { searchParams: 
 
       {!cid && <p className="alerta">Pasa el cliente por la URL: <code>?cid=NUMERO</code> (el id del cliente). Ej: <code>/trd/clientes/conciliacion/diagnostico?cid=1</code></p>}
       {cid && !scid && <p className="alerta">Ese cliente no tiene <b>stripe_customer_id</b> vinculado.</p>}
+
+      {hayCliente && (
+        <section className="cf-card" style={{ marginTop: 16, padding: 16, border: "1px solid var(--borde,#2a2a2a)", borderRadius: 10 }}>
+          <h2 style={{ fontSize: 15, marginBottom: 4 }}>Registrar pago manual</h2>
+          <p style={{ color: "var(--muted)", fontSize: 13, margin: "0 0 10px" }}>
+            Para pagos que Stripe no capta solo (p. ej. hechos como "invitado" con otro correo). El valor es el
+            <b> total de ese mes</b> y manda sobre la proyección. Para corregir un mes, vuelve a guardarlo con el nuevo valor.
+          </p>
+          <form action={registrarPagoManual} style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
+            <input type="hidden" name="clienteId" value={clienteId} />
+            <label style={{ display: "flex", flexDirection: "column", fontSize: 12, fontWeight: 600, gap: 4 }}>
+              Mes <input type="month" name="mes" required className="modal-input" style={{ minWidth: 150 }} />
+            </label>
+            <label style={{ display: "flex", flexDirection: "column", fontSize: 12, fontWeight: 600, gap: 4 }}>
+              Monto (USD) <input type="number" name="monto" step="0.01" min="0" required placeholder="497" className="modal-input" style={{ minWidth: 120 }} />
+            </label>
+            <label style={{ display: "flex", flexDirection: "column", fontSize: 12, fontWeight: 600, gap: 4, flex: 1, minWidth: 200 }}>
+              Concepto <input type="text" name="detalle" placeholder="Reactivación MES 1 (pago inicial)" className="modal-input" />
+            </label>
+            <button type="submit" className="cf-btn">Guardar pago</button>
+          </form>
+
+          {manuales.length > 0 && (
+            <div style={{ marginTop: 14 }}>
+              <h3 style={{ fontSize: 13, color: "var(--muted)", marginBottom: 6 }}>Pagos reales ya registrados (manual / Stripe importado)</h3>
+              <div className="cf-table-wrap">
+                <table className="cf-table" style={{ fontSize: 12 }}>
+                  <thead><tr><th>Mes</th><th className="r">Monto</th><th>Origen</th><th>Concepto</th><th></th></tr></thead>
+                  <tbody>
+                    {manuales.map((m) => (
+                      <tr key={m.mes}>
+                        <td>{m.mes}</td>
+                        <td className="r"><b>{usd(m.valor)}</b></td>
+                        <td>{m.origen}</td>
+                        <td>{m.detalle ?? "—"}</td>
+                        <td className="r">
+                          <form action={borrarPagoManual}>
+                            <input type="hidden" name="clienteId" value={clienteId} />
+                            <input type="hidden" name="mes" value={m.mes} />
+                            <button type="submit" className="cf-btn cf-btn-ghost" style={{ fontSize: 11, padding: "2px 8px" }}>Borrar</button>
+                          </form>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       {diag && (
         <>
