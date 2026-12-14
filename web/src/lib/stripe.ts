@@ -303,6 +303,113 @@ export async function pagosRealesCliente(
   return { meses, total: Math.round(meses.reduce((t, m) => t + m.monto, 0) * 100) / 100 };
 }
 
+// ──────────────────────────────────────────────────────────────────────────────
+// Diagnóstico (solo lectura): para un customer, muestra QUÉ devuelve cada fuente de
+// cargos y si alguna falla, SIN tragarse los errores. Sirve para entender por qué un
+// pago "invitado" (p. ej. el $497 de reactivación) no aparece: correo distinto en el
+// cargo, Search API no soportada/erroba, o el cargo no cuelga por ningún lado.
+// ──────────────────────────────────────────────────────────────────────────────
+
+export interface CargoDiag {
+  id: string; monto: number; creado: string; estado: string; pagado: boolean; reembolsado: boolean;
+  billingEmail: string | null; receiptEmail: string | null; customer: string | null; desc: string | null;
+}
+export interface FuenteDiag { ok: boolean; error: string | null; n: number; cargos: CargoDiag[] }
+export interface DiagnosticoStripe {
+  configurado: boolean;
+  customerId: string;
+  emailPlataforma: string | null;
+  emailStripe: string | null;
+  correosUsados: string[];
+  porCustomer: FuenteDiag;
+  otrosCustomers: FuenteDiag & { nCustomers: number };
+  searchBilling: FuenteDiag;
+  searchReceipt: FuenteDiag;
+}
+
+const aDiag = (ch: Stripe.Charge): CargoDiag => ({
+  id: ch.id,
+  monto: (ch.amount_captured || ch.amount || 0) / 100,
+  creado: new Date(ch.created * 1000).toISOString().slice(0, 10),
+  estado: ch.status,
+  pagado: !!ch.paid,
+  reembolsado: !!ch.refunded,
+  billingEmail: ch.billing_details?.email ?? null,
+  receiptEmail: ch.receipt_email ?? null,
+  customer: typeof ch.customer === "string" ? ch.customer : (ch.customer?.id ?? null),
+  desc: ch.description ?? null,
+});
+
+/** Diagnóstico por customer: qué cargos ve cada fuente y qué errores da (sin tragarlos). */
+export async function diagnosticoStripeCliente(
+  customerId: string, emailPlataforma?: string | null,
+): Promise<DiagnosticoStripe> {
+  const base: DiagnosticoStripe = {
+    configurado: stripeConfigurado(), customerId,
+    emailPlataforma: emailPlataforma ?? null, emailStripe: null, correosUsados: [],
+    porCustomer: { ok: false, error: null, n: 0, cargos: [] },
+    otrosCustomers: { ok: false, error: null, n: 0, cargos: [], nCustomers: 0 },
+    searchBilling: { ok: false, error: null, n: 0, cargos: [] },
+    searchReceipt: { ok: false, error: null, n: 0, cargos: [] },
+  };
+  if (!base.configurado) return base;
+  const s = getStripe();
+  const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+  // Correo del propio customer en Stripe
+  try {
+    const c = await s.customers.retrieve(customerId);
+    if (c && !("deleted" in c && c.deleted)) base.emailStripe = (c as Stripe.Customer).email ?? null;
+  } catch (e) { void msg(e); }
+
+  const correos = new Set<string>();
+  for (const e of [emailPlataforma, base.emailStripe]) { const c = (e ?? "").trim().toLowerCase(); if (c) correos.add(c); }
+  base.correosUsados = [...correos];
+
+  // 1) cargos del customer
+  try {
+    const res = await s.charges.list({ customer: customerId, limit: 100 });
+    base.porCustomer = { ok: true, error: null, n: res.data.length, cargos: res.data.map(aDiag) };
+  } catch (e) { base.porCustomer.error = msg(e); }
+
+  // 2) otros customers con el mismo correo
+  try {
+    let nCustomers = 0; const cargos: CargoDiag[] = [];
+    for (const correo of correos) {
+      const custs = await s.customers.list({ email: correo, limit: 100 });
+      for (const c of custs.data) {
+        if (c.id === customerId) continue;
+        nCustomers++;
+        const res = await s.charges.list({ customer: c.id, limit: 100 });
+        cargos.push(...res.data.map(aDiag));
+      }
+    }
+    base.otrosCustomers = { ok: true, error: null, n: cargos.length, cargos, nCustomers };
+  } catch (e) { base.otrosCustomers.error = msg(e); }
+
+  // 3a) Search por billing_details.email
+  try {
+    const cargos: CargoDiag[] = [];
+    for (const correo of correos) {
+      const res = await s.charges.search({ query: `billing_details.email:"${correo}"`, limit: 100 });
+      cargos.push(...res.data.map(aDiag));
+    }
+    base.searchBilling = { ok: true, error: null, n: cargos.length, cargos };
+  } catch (e) { base.searchBilling.error = msg(e); }
+
+  // 3b) Search por receipt_email
+  try {
+    const cargos: CargoDiag[] = [];
+    for (const correo of correos) {
+      const res = await s.charges.search({ query: `receipt_email:"${correo}"`, limit: 100 });
+      cargos.push(...res.data.map(aDiag));
+    }
+    base.searchReceipt = { ok: true, error: null, n: cargos.length, cargos };
+  } catch (e) { base.searchReceipt.error = msg(e); }
+
+  return base;
+}
+
 /** Suscripción PROGRAMADA que aún no inicia (Stripe "Comienza el …" = subscription schedule). */
 export interface SchedulePendiente {
   customerId: string | null;

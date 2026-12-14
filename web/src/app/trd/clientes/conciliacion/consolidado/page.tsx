@@ -17,7 +17,10 @@ function FilaCons({ f }: { f: FilaConsolidado }) {
   return (
     <>
       <tr className={claseFila}>
-        <td className="nom">{f.nombre}<small>{f.email ?? "sin correo"}</small></td>
+        <td className="nom">
+          {f.nombre}
+          <small>{f.email ?? "sin correo"} · <Link href={`/trd/clientes/conciliacion/diagnostico?cid=${f.clienteId}`} style={{ color: "var(--muted)", textDecoration: "underline" }}>diagnóstico</Link></small>
+        </td>
         <td className="r">{usd(f.plataformaTotal)}</td>
         <td className="r">{f.error ? <span className="cf-muted-num">error</span> : usd(f.stripeTotal)}</td>
         <td className="r">
