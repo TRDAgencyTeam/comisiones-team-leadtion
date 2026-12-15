@@ -110,13 +110,17 @@ interface DatosLeadtion {
   soportesDe: Map<number, PeriodoSoporte[]>;
 }
 
-/** Valor de soporte activo en un mes 'YYYY-MM' según los períodos (hasta null = indefinido). */
-function soporteDelMes(periodos: PeriodoSoporte[] | undefined, mes: string): number {
-  if (!periodos) return 0;
+/** Valor de soporte EXPLÍCITO en un mes 'YYYY-MM' según los períodos (hasta null =
+ *  indefinido). Devuelve el valor del período que cubre el mes (puede ser 0 = soporte
+ *  DETENIDO), o null si no hay ningún período que lo cubra. Distinguir 0 de null es
+ *  clave: un período en $0 corta el cobro (gana sobre el soporte del servicio y la
+ *  base), mientras que "sin período" deja que el cálculo siga su curso normal. */
+function soporteDelMes(periodos: PeriodoSoporte[] | undefined, mes: string): number | null {
+  if (!periodos) return null;
   for (const p of periodos) {
     if (mes >= p.desde && mes <= (p.hasta ?? "9999-12")) return p.valor;
   }
-  return 0;
+  return null;
 }
 
 function agruparSoportes(rows: Record<string, unknown>[]): Map<number, PeriodoSoporte[]> {
@@ -216,8 +220,12 @@ function clasificarCargosMes(d: DatosLeadtion, mes: string): LineaLeadtion[] {
     //    soporte por defecto del servicio y sobre la garantía. Así se puede cambiar el
     //    plan de un cliente (ej. cancelar soporte y dejar licencia personalizada).
     const sopPeriodo = soporteDelMes(d.soportesDe.get(id), mes);
-    if (sopPeriodo > 0) {
-      lineas.push({ clienteId: id, nombre, esAgencia: false, categoria: "soporte", valor: round2(sopPeriodo), fuenteValor: "cliente_soportes" });
+    if (sopPeriodo != null) {
+      // Período explícito: si es > 0 genera el cargo de soporte; si es 0 el soporte
+      // está DETENIDO para ese mes → no se cobra nada (y NO cae a la base $69).
+      if (sopPeriodo > 0) {
+        lineas.push({ clienteId: id, nombre, esAgencia: false, categoria: "soporte", valor: round2(sopPeriodo), fuenteValor: "cliente_soportes" });
+      }
       continue;
     }
 

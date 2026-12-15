@@ -497,6 +497,57 @@ export async function cancelarSoporte(formData: FormData) {
   redirect(`/membresias/${clienteId}`);
 }
 
+/**
+ * DETIENE el soporte/licencia recurrente del cliente a partir de una FECHA, consciente
+ * del corte (igual que Pausar): si la fecha es ANTES del corte de un mes, ese mes queda
+ * en $0; si es después, ese mes ya cuenta como cobrado. NO toca la venta de servicios
+ * (mes 1 / cuotas), solo el cobro recurrente de soporte. Se implementa con un período
+ * de soporte en $0 (gana sobre el soporte del servicio y sobre la base de $69).
+ */
+export async function detenerSoporte(formData: FormData) {
+  if (!(await getUsuario())) redirect("/login");
+  const clienteId = Number(formData.get("clienteId"));
+  const fRaw = String(formData.get("fecha") ?? "").trim();
+  const fecha = /^\d{4}-\d{2}-\d{2}$/.test(fRaw) ? fRaw : null;
+  if (!clienteId || !fecha) redirect(`/membresias/${clienteId}`);
+
+  const cli = await consulta(`select to_char(fecha_activacion,'YYYY-MM-DD') act from public.clientes where id=$1`, [clienteId]);
+  const actDia = cli[0]?.act ? String(cli[0]!.act) : null;
+  const ultimo = ultimoMesCobrado(actDia, fecha);                 // 'YYYY-MM' último mes que SÍ se cobra
+  const firstUnpaid = mesConDesfase(ultimo ?? fecha.slice(0, 7), 1); // 'YYYY-MM-01' primer mes en $0
+
+  // Quita un "detener" previo (para poder re-detener con otra fecha), cierra cualquier
+  // período de soporte abierto en el mes anterior al corte, y crea el período en $0.
+  await consulta(`delete from public.cliente_soportes where cliente_id=$1 and valor=0`, [clienteId]);
+  await consulta(
+    `update public.cliente_soportes
+        set hasta = ($2::date - interval '1 day')::date
+      where cliente_id=$1 and hasta is null and valor > 0 and desde < $2::date`,
+    [clienteId, firstUnpaid],
+  );
+  await consulta(
+    `insert into public.cliente_soportes (cliente_id, valor, desde, hasta, nota)
+     values ($1, 0, $2, null, $3)`,
+    [clienteId, firstUnpaid, `Soporte detenido (efectivo ${fecha})`],
+  );
+  await recomputarPagosDeCliente(clienteId);
+  revalidarServicio(clienteId);
+  await flash(`Soporte detenido desde ${firstUnpaid.slice(0, 7)}`);
+  redirect(`/membresias/${clienteId}`);
+}
+
+/** Reactiva el soporte: quita el período en $0 (el "detener") y recalcula. */
+export async function reactivarSoporte(formData: FormData) {
+  if (!(await getUsuario())) redirect("/login");
+  const clienteId = Number(formData.get("clienteId"));
+  if (!clienteId) redirect(`/membresias/${clienteId}`);
+  await consulta(`delete from public.cliente_soportes where cliente_id=$1 and valor=0`, [clienteId]);
+  await recomputarPagosDeCliente(clienteId);
+  revalidarServicio(clienteId);
+  await flash("Soporte reactivado");
+  redirect(`/membresias/${clienteId}`);
+}
+
 /** Elimina un período de soporte y recalcula el historial (revierte esos meses). */
 export async function eliminarSoporte(formData: FormData) {
   if (!(await getUsuario())) redirect("/login");

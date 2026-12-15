@@ -5,6 +5,7 @@ import { serviciosDeCliente, SERVICIO_LABEL, PRECIO_MES1_ESTANDAR } from "@/lib/
 import { soportesDeCliente, soporteEnMes } from "@/lib/soportes";
 import { BotonEliminar } from "../BotonEliminar";
 import { AccionesCuenta } from "../AccionesCuenta";
+import { AccionesSoporte } from "../AccionesSoporte";
 import { BotonEliminarServicio } from "../BotonEliminarServicio";
 import { BotonEliminarSoporte } from "../BotonEliminarSoporte";
 import { marcarAgencia, cancelarSoporte } from "../acciones";
@@ -39,6 +40,9 @@ export default async function FichaMembresiaPage({ params }: { params: Promise<{
   // Soporte efectivo hoy: período activo si lo hay; si no, el soporte base del cliente.
   const soporteActual = soporteEnMes(soportes, hoyMes, hoyMes) ?? c.soporteValor;
   const soporteEsPeriodo = soporteEnMes(soportes, hoyMes, hoyMes) != null;
+  // Soporte detenido = hay un período en $0 indefinido (lo crea "Detener soporte").
+  const stopSoporte = soportes.find((s) => s.valor === 0 && s.hasta == null) ?? null;
+  const diaCorte = c.fechaActivacion ? Number(c.fechaActivacion.slice(8, 10)) : null;
 
   // Tipo del cliente por mes (para el historial): desde el mes en que compró un
   // servicio se muestra "Servicio Leadtion"; antes, su tipo base (agencia si vino
@@ -74,6 +78,7 @@ export default async function FichaMembresiaPage({ params }: { params: Promise<{
           <Link href={`/membresias/${c.id}/editar`} className="btn-secondary">Editar</Link>
           <Link href={`/cs/clientes/${c.id}`} className="btn-secondary">Ver en CS →</Link>
           <AccionesCuenta id={c.id} estado={c.estado} />
+          <AccionesSoporte clienteId={c.id} detenido={stopSoporte != null} desde={stopSoporte ? stopSoporte.desde.slice(0, 7) : null} diaCorte={diaCorte} />
           <BotonEliminar id={c.id} nombre={c.nombre} />
         </div>
       </header>
