@@ -1,6 +1,7 @@
 import "server-only";
 import { consulta } from "@/lib/db";
 import { hoyISO } from "@/lib/fecha";
+import { renovacionesPendientes, PROVEEDOR_LABEL } from "@/lib/dominios";
 
 /**
  * Notificaciones de la plataforma madre (campanita). Hoy: clientes de PAGO ÚNICO
@@ -9,7 +10,7 @@ import { hoyISO } from "@/lib/fecha";
  */
 export interface Notificacion {
   id: string;
-  tipo: "renovacion" | "cobro";
+  tipo: "renovacion" | "cobro" | "dominio";
   clienteId: number;
   titulo: string;
   detalle: string;
@@ -74,5 +75,29 @@ export async function notificacionesPendientes(): Promise<Notificacion[]> {
     };
   });
 
-  return [...nCobros, ...nRenov];
+  // Dominios/hosting por renovar este mes (≤30 días) o ya vencidos. No factura solo:
+  // avisa para que Mauro decida si lo cobra al cliente o lo asume TRD (agencia).
+  const dom = await renovacionesPendientes(30);
+  const nDom: Notificacion[] = dom.map((d) => {
+    const quien = d.cobrable === false
+      ? "lo paga TRD (agencia)"
+      : d.cobrable === true
+        ? `cobrar a ${d.clienteNombre ?? "cliente"}`
+        : "¿cobrar o agencia? — revisar";
+    const detalle = d.dias < 0
+      ? `Venció hace ${Math.abs(d.dias)} ${Math.abs(d.dias) === 1 ? "día" : "días"} (${d.fecha}) · ${quien}`
+      : d.dias === 0 ? `Renueva hoy · ${quien}` : `Renueva en ${d.dias} ${d.dias === 1 ? "día" : "días"} (${d.fecha}) · ${quien}`;
+    return {
+      id: `dom-${d.id}`,
+      tipo: "dominio" as const,
+      clienteId: 0,
+      titulo: `${d.dominio} · renovación ${d.tipo === "hosting" ? "hosting" : "dominio"} (${PROVEEDOR_LABEL[d.proveedor]})`,
+      detalle,
+      dias: d.dias,
+      nivel: d.dias <= 7 ? "urgente" : "alerta",
+      href: `/trd/dominios`,
+    };
+  });
+
+  return [...nCobros, ...nRenov, ...nDom];
 }
