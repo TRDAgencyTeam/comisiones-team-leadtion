@@ -134,12 +134,26 @@ function agruparSoportes(rows: Record<string, unknown>[]): Map<number, PeriodoSo
   return m;
 }
 
+/** Asegura la columna agencia_hasta (migración 0073) una sola vez por instancia, para
+ *  que el P&L no se caiga si la migración aún no se aplicó a mano. Idempotente. */
+let esquemaAgenciaOk: Promise<void> | null = null;
+function asegurarAgenciaHasta(): Promise<void> {
+  if (!esquemaAgenciaOk) {
+    esquemaAgenciaOk = consulta(`alter table public.clientes add column if not exists agencia_hasta date`)
+      .then(() => undefined)
+      .catch(() => undefined);
+  }
+  return esquemaAgenciaOk;
+}
+
 /** Trae UNA sola vez el maestro Leadtion (para clasificar uno o varios meses). */
 async function fetchDatosLeadtion(): Promise<DatosLeadtion> {
+  await asegurarAgenciaHasta();
   const [clientes, servicios, soportes] = await Promise.all([
     consulta(`select id, nombre, coalesce(es_agencia,false) es_agencia, coalesce(pago_unico,false) pago_unico,
                 coalesce(soporte_valor,0) sop, coalesce(valor_licencia_general,0) licgen,
                 to_char(fecha_activacion,'YYYY-MM') act, to_char(fecha_activacion,'YYYY-MM-DD') act_dia,
+                to_char(agencia_desde,'YYYY-MM') ag_desde, to_char(agencia_hasta,'YYYY-MM') ag_hasta,
                 to_char(fecha_cancelacion,'YYYY-MM-DD') cancel, to_char(fecha_pausa,'YYYY-MM-DD') pausa
                 from public.clientes where estado_actual in ('activo','pausado') and es_leadtion`),
     consulta(`select cliente_id, tipo_servicio, to_char(mes_inicio,'YYYY-MM') mes_inicio, soporte_valor, precio_mes1, coalesce(cuotas_n,1) cuotas_n, cuotas_valores
@@ -201,8 +215,14 @@ function clasificarCargosMes(d: DatosLeadtion, mes: string): LineaLeadtion[] {
       continue;
     }
 
-    // Agencia: la licencia va incluida en el marketing → cargo $0, sin servicios propios.
-    if (Boolean(c.es_agencia)) {
+    // Agencia por PERÍODO (corte-consciente): la licencia va incluida ($0) desde la
+    // activación hasta agencia_hasta (primer mes SIN agencia; null = sigue). Así quitar
+    // agencia NO reescribe los meses cerrados: los previos al corte siguen en $0 como
+    // agencia, y desde el corte el cliente pasa a licencia/soporte normal. tuvoAgencia
+    // cubre tanto a las agencias activas (es_agencia) como a las que ya cerraron (hasta).
+    const agHasta = c.ag_hasta ? String(c.ag_hasta) : null;
+    const tuvoAgencia = Boolean(c.es_agencia) || agHasta != null;
+    if (tuvoAgencia && (agHasta == null || mes < agHasta)) {
       lineas.push({ clienteId: id, nombre, esAgencia: true, categoria: "agencia", valor: 0, fuenteValor: "incluida en marketing" });
       continue;
     }
@@ -273,10 +293,12 @@ function conceptoLinea(l: LineaLeadtion): string {
  * `pagos_mensuales` no persiste. Funciona aunque el cliente esté cancelado.
  */
 export async function historialMensualCliente(clienteId: number): Promise<MesHistorialCliente[]> {
+  await asegurarAgenciaHasta();
   const [cRows, sRows, sopRows, pagoRows] = await Promise.all([
     consulta(`select id, nombre, coalesce(es_agencia,false) es_agencia, coalesce(soporte_valor,0) sop,
                 coalesce(valor_licencia_general,0) licgen, to_char(fecha_activacion,'YYYY-MM') act,
                 to_char(fecha_activacion,'YYYY-MM-DD') act_dia, to_char(fecha_cancelacion,'YYYY-MM-DD') cancel,
+                to_char(agencia_desde,'YYYY-MM') ag_desde, to_char(agencia_hasta,'YYYY-MM') ag_hasta,
                 to_char(fecha_pausa,'YYYY-MM-DD') pausa
                 from public.clientes where id=$1`, [clienteId]),
     consulta(`select cliente_id, tipo_servicio, to_char(mes_inicio,'YYYY-MM') mes_inicio, soporte_valor, precio_mes1, coalesce(cuotas_n,1) cuotas_n, cuotas_valores

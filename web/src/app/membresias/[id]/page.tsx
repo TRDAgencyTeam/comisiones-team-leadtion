@@ -6,9 +6,10 @@ import { soportesDeCliente, soporteEnMes } from "@/lib/soportes";
 import { BotonEliminar } from "../BotonEliminar";
 import { AccionesCuenta } from "../AccionesCuenta";
 import { AccionesSoporte } from "../AccionesSoporte";
+import { AccionesAgencia } from "../AccionesAgencia";
 import { BotonEliminarServicio } from "../BotonEliminarServicio";
 import { BotonEliminarSoporte } from "../BotonEliminarSoporte";
-import { marcarAgencia, cancelarSoporte } from "../acciones";
+import { cancelarSoporte } from "../acciones";
 import { historialMensualCliente } from "@/lib/pnl";
 import { mesHoyISO } from "@/lib/fecha";
 
@@ -70,11 +71,7 @@ export default async function FichaMembresiaPage({ params }: { params: Promise<{
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <Link href={`/membresias/${c.id}/servicio`} className="btn-primary">+ Registrar servicio</Link>
-          <form action={marcarAgencia}>
-            <input type="hidden" name="id" value={c.id} />
-            <input type="hidden" name="on" value={c.esAgencia ? "0" : "1"} />
-            <button type="submit" className="btn-secondary">{c.esAgencia ? "Quitar agencia" : "Marcar como agencia"}</button>
-          </form>
+          <AccionesAgencia clienteId={c.id} esAgencia={c.esAgencia} />
           <Link href={`/membresias/${c.id}/editar`} className="btn-secondary">Editar</Link>
           <Link href={`/cs/clientes/${c.id}`} className="btn-secondary">Ver en CS →</Link>
           <AccionesCuenta id={c.id} estado={c.estado} />
@@ -185,14 +182,19 @@ export default async function FichaMembresiaPage({ params }: { params: Promise<{
             <table>
               <thead><tr><th>Mes</th><th>Cobro del mes</th><th>Tipo de cliente</th><th className="num">Valor</th></tr></thead>
               <tbody>
-                {histCargos.map((p) => (
-                  <tr key={p.mes}>
-                    <td>{p.mes}</td>
-                    <td className="td-concepto">{p.concepto}</td>
-                    <td className="td-concepto">{TIPO_LABEL[tipoEnMes(`${p.mes}-01`)] ?? "Estándar"}</td>
-                    <td className="num">{usd(p.valor)}</td>
-                  </tr>
-                ))}
+                {histCargos.map((p) => {
+                  // El tipo del mes sigue al cargo real: agencia o servicio del propio
+                  // mes (período), si no, el tipo base del cliente.
+                  const tipoMes = p.categoria === "agencia" ? "agencia" : p.categoria === "servicio" ? "servicio" : tipoEnMes(`${p.mes}-01`);
+                  return (
+                    <tr key={p.mes}>
+                      <td>{p.mes}</td>
+                      <td className="td-concepto">{p.concepto}</td>
+                      <td className="td-concepto">{TIPO_LABEL[tipoMes] ?? "Estándar"}</td>
+                      <td className="num">{usd(p.valor)}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

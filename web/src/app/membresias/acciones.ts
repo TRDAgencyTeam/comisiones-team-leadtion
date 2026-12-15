@@ -89,12 +89,19 @@ export async function actualizarMembresia(formData: FormData) {
 
   if (!nombre) redirect(`/membresias/${id}/editar?error=` + encodeURIComponent("El nombre es obligatorio."));
 
+  await consulta(`alter table public.clientes add column if not exists agencia_hasta date`).catch(() => {});
   await consulta(
     `update public.clientes
         set nombre=$2, estado_actual=$3, incluye_crm_en_marketing=$4, plan_tipo=$5,
             soporte_valor=$6, valor_licencia_general=$7, api_estado=$8, api_valor=$9,
             bono_reactivacion=$10, tipo_cliente=$11, es_agencia=$4,
             agencia_desde = case when $4 then coalesce(agencia_desde, current_date) else agencia_desde end,
+            -- Agencia corte-consciente: al encender se reabre (hasta=null); al apagar,
+            -- si tuvo agencia, cierra en el mes en curso (meses previos quedan como
+            -- agencia $0, no se reescriben hacia atrás).
+            agencia_hasta = case when $4 then null
+                                 when agencia_desde is not null then coalesce(agencia_hasta, date_trunc('month', current_date)::date)
+                                 else agencia_hasta end,
             fecha_cancelacion = case when $3='cancelado' then coalesce($12::date, fecha_cancelacion, current_date) else null end,
             fecha_activacion = coalesce($13::date, fecha_activacion),
             estado_actualizado_en=now()
@@ -171,21 +178,57 @@ export async function cambiarEstadoCuenta(formData: FormData) {
  * Leadtion (no toca cliente_servicios ni el historial). La plataforma madre usará
  * este mismo flag en el futuro.
  */
-export async function marcarAgencia(formData: FormData) {
+export async function cambiarAgencia(formData: FormData) {
   if (!(await getUsuario())) redirect("/login");
+  await consulta(`alter table public.clientes add column if not exists agencia_hasta date`).catch(() => {});
   const id = Number(formData.get("id"));
   const on = String(formData.get("on")) === "1";
-  await consulta(
-    `update public.clientes
-        set es_agencia = $2,
-            incluye_crm_en_marketing = $2,
-            valor_licencia_general = case when $2 then 0 else valor_licencia_general end,
-            soporte_valor = case when $2 then 0 else soporte_valor end,
-            agencia_desde = case when $2 then coalesce(agencia_desde, current_date) else agencia_desde end,
-            estado_actualizado_en = now()
-      where id = $1`,
-    [id, on],
-  );
+  const mesRaw = String(formData.get("mes") ?? "").trim(); // 'YYYY-MM' (mes de corte)
+  const mes = /^\d{4}-\d{2}$/.test(mesRaw) ? `${mesRaw}-01` : null; // primer día del mes
+  const modo = String(formData.get("modo") ?? "licencia"); // al quitar: licencia | soporte
+  const valor = Number(String(formData.get("valor") ?? "").replace(/[^0-9.]/g, "")) || 0;
+
+  if (on) {
+    // Marcar como agencia DESDE el mes elegido (los meses previos quedan como estaban:
+    // no se les pone $0 hacia atrás). agencia_hasta = null → agencia abierta.
+    await consulta(
+      `update public.clientes
+          set es_agencia = true, incluye_crm_en_marketing = true,
+              valor_licencia_general = 0, soporte_valor = 0,
+              agencia_desde = coalesce($2::date, agencia_desde, current_date),
+              agencia_hasta = null,
+              estado_actualizado_en = now()
+        where id = $1`,
+      [id, mes],
+    );
+  } else {
+    // Quitar agencia DESDE el mes elegido: agencia_hasta = primer mes SIN agencia. Los
+    // meses previos siguen como agencia ($0). Desde el corte sigue con licencia normal
+    // ($69) o un plan de soporte (valor). Garantiza conocer el inicio (agencia_desde).
+    await consulta(
+      `update public.clientes
+          set es_agencia = false, incluye_crm_en_marketing = false,
+              agencia_desde = coalesce(agencia_desde, fecha_activacion, current_date),
+              agencia_hasta = coalesce($2::date, date_trunc('month', current_date)::date),
+              valor_licencia_general = case when $3 = 'licencia' then 69 else valor_licencia_general end,
+              soporte_valor = 0,
+              estado_actualizado_en = now()
+        where id = $1`,
+      [id, mes, modo],
+    );
+    if (modo === "soporte" && valor > 0) {
+      const desde = mes ?? new Date().toISOString().slice(0, 7) + "-01";
+      const desdeYM = desde.slice(0, 7);
+      // Limpia períodos de soporte que arranquen en el mes de corte o después y abre uno
+      // nuevo desde el corte (sin fin), para que el P&L lo cobre tras dejar la agencia.
+      await consulta(`delete from public.cliente_soportes where cliente_id=$1 and to_char(desde,'YYYY-MM') >= $2`, [id, desdeYM]);
+      await consulta(
+        `insert into public.cliente_soportes (cliente_id, valor, desde, hasta, nota)
+         values ($1, $2, $3::date, null, 'Plan de soporte tras agencia')`,
+        [id, valor, desde],
+      );
+    }
+  }
   await flash("Actualizado");
   revalidatePath(`/membresias/${id}`);
   revalidatePath("/membresias/clientes");
