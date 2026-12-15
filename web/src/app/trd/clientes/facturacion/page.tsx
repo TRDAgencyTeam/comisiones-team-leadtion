@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { soloAdmin } from "@/lib/sesion";
+import { emitirProgramadasVencidas } from "@/lib/facturas-programadas";
 import { vistaFacturacion, catalogoServicios, clientesParaFactura, netoUsdDeFactura, lineasDeFacturas, type FacturaRow } from "@/lib/facturacion";
 import { calcLLC, calcCOL, type LineaServicio } from "@/lib/facturacion-calc";
 import { ServiciosHover } from "@/components/ServiciosHover";
@@ -131,6 +132,8 @@ type Orden = typeof ORDENES[number];
 
 export default async function FacturacionPage({ searchParams }: { searchParams: Promise<{ mes?: string; error?: string; orden?: string }> }) {
   await soloAdmin();
+  // Emite al instante las programadas cuya fecha ya llegó (sin esperar al cron 8am).
+  await emitirProgramadasVencidas();
   const sp = await searchParams;
   const mes = sp.mes && /^\d{4}-\d{2}$/.test(sp.mes) ? sp.mes : mesISO();
   const hoy = hoyISO();

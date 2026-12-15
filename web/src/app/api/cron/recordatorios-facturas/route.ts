@@ -1,11 +1,16 @@
 import { consulta } from "@/lib/db";
 import { hoyISO } from "@/lib/fecha";
+import { emitirProgramadasVencidas } from "@/lib/facturas-programadas";
 import { enviarEmail, emailConfigurado, plantillaRecordatorioFacturas, type FacturaRecordatorio } from "@/lib/email";
 
 /**
- * Cron diario (8 a.m. Colombia) de recordatorios de FACTURACIÓN. Revisa SOLO las
- * facturas en estado "por_facturar" con fecha de facturación, y envía un correo a la
- * persona encargada y al host con tres secciones:
+ * Cron diario (8 a.m. Colombia). Antes de los recordatorios, PASA A "facturado" las
+ * facturas "programado" cuya fecha programada (fecha_factura) ya llegó: una factura
+ * agendada se emite sola al llegar su día. El egreso de tercerización ya quedó creado
+ * al programarla (es idéntico para programado/facturado), así que el flip solo cambia
+ * el estado. Luego, recordatorios de FACTURACIÓN: revisa SOLO las facturas en estado
+ * "por_facturar" con fecha de facturación, y envía un correo a la persona encargada y
+ * al host con tres secciones:
  *   - Para mañana (1 día antes, para prepararlas).
  *   - Para hoy (hay que facturarlas hoy).
  *   - Vencidas: ya pasó su fecha y siguen en "por_facturar" → "por favor hazla".
@@ -35,6 +40,9 @@ export async function GET(req: Request) {
 
   const hoy = hoyISO();
   const manana = sumarDia(hoy, 1);
+
+  // 1) Programadas cuya fecha ya llegó → "facturado" (emisión automática).
+  const nEmitidas = await emitirProgramadasVencidas();
 
   // SOLO las que siguen "por_facturar" (las programadas, facturadas, pagadas y
   // anuladas NO se recuerdan).
@@ -67,17 +75,17 @@ export async function GET(req: Request) {
 
   const total = vencidas.length + deHoy.length + deManana.length;
   if (total === 0) {
-    return Response.json({ ok: true, hoy, enviado: false, motivo: "nada pendiente" });
+    return Response.json({ ok: true, hoy, enviado: false, motivo: "nada pendiente", programadasEmitidas: nEmitidas });
   }
   if (!emailConfigurado()) {
-    return Response.json({ ok: false, hoy, enviado: false, motivo: "correo no configurado (RESEND_API_KEY/RESEND_FROM)", vencidas: vencidas.length, hoyN: deHoy.length, manana: deManana.length });
+    return Response.json({ ok: false, hoy, enviado: false, motivo: "correo no configurado (RESEND_API_KEY/RESEND_FROM)", programadasEmitidas: nEmitidas, vencidas: vencidas.length, hoyN: deHoy.length, manana: deManana.length });
   }
 
   const { subject, html } = plantillaRecordatorioFacturas({ manana: deManana, hoy: deHoy, vencidas, fechaHoy: hoy });
   await enviarEmail({ to: DESTINATARIOS, subject, html });
 
   return Response.json({
-    ok: true, hoy, enviado: true, destinatarios: DESTINATARIOS,
+    ok: true, hoy, enviado: true, destinatarios: DESTINATARIOS, programadasEmitidas: nEmitidas,
     vencidas: vencidas.length, hoyN: deHoy.length, manana: deManana.length,
   });
 }
