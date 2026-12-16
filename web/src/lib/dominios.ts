@@ -70,6 +70,20 @@ export async function asegurarEsquemaDominios(): Promise<void> {
   // Estado del ciclo de renovación (acción rápida sin editar). Idempotente.
   await consulta(`alter table public.dominio_hosting add column if not exists renovacion_estado text not null default 'pendiente'`);
   await consulta(`alter table public.dominio_hosting add column if not exists renovacion_gestionada_en date`);
+  // Historial de renovaciones (valor de cada renovación, para llevar control).
+  await consulta(`
+    create table if not exists public.dominio_renovacion (
+      id bigserial primary key,
+      dominio_id bigint not null references public.dominio_hosting(id) on delete cascade,
+      fecha date not null default current_date,
+      resultado text not null,          -- renovo | pago_agencia | no_renovo
+      valor numeric,
+      moneda text not null default 'USD',
+      cobrable boolean,
+      nota text,
+      creado_en timestamptz not null default now()
+    )`);
+  await consulta(`create index if not exists idx_dominio_renovacion on public.dominio_renovacion(dominio_id, fecha desc)`);
   esquemaListo = true;
 }
 
@@ -117,6 +131,24 @@ export async function hayDominios(): Promise<number> {
   await asegurarEsquemaDominios();
   const r = await consulta(`select count(*)::int n from public.dominio_hosting`);
   return Number(r[0]?.n ?? 0);
+}
+
+/** Historial de renovaciones de un dominio (valor de cada una). */
+export interface RenovacionHist {
+  id: number; fecha: string; resultado: RenovacionEstado; valor: number | null; moneda: string; cobrable: boolean | null; nota: string | null;
+}
+export async function historialRenovaciones(dominioId: number): Promise<RenovacionHist[]> {
+  await asegurarEsquemaDominios();
+  const rows = await consulta(
+    `select id, to_char(fecha,'YYYY-MM-DD') fecha, resultado, valor, moneda, cobrable, nota
+       from public.dominio_renovacion where dominio_id=$1 order by fecha desc, id desc`,
+    [dominioId],
+  ).catch(() => [] as Record<string, unknown>[]);
+  return rows.map((r) => ({
+    id: Number(r.id), fecha: String(r.fecha), resultado: String(r.resultado) as RenovacionEstado,
+    valor: r.valor == null ? null : Number(r.valor), moneda: String(r.moneda ?? "USD"),
+    cobrable: r.cobrable == null ? null : Boolean(r.cobrable), nota: (r.nota as string) ?? null,
+  }));
 }
 
 /** Renovaciones por vencer (≤ `dias` días) o ya vencidas y activas — para la campanita. */

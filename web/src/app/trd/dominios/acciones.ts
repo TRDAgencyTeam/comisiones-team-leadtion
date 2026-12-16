@@ -82,24 +82,38 @@ export async function marcarRenovacion(formData: FormData) {
   const id = Number(formData.get("id"));
   const accion = String(formData.get("accion") ?? "");
   if (!id || !["renovo", "pago_agencia", "no_renovo", "pendiente"].includes(accion)) return;
+  const valor = Number(String(formData.get("valor") ?? "").replace(/[^0-9.]/g, ""));
+  const valorOk = Number.isFinite(valor) && valor > 0 ? valor : null;
+  const moneda = String(formData.get("moneda") ?? "USD").toUpperCase() === "COP" ? "COP" : "USD";
 
   if (accion === "renovo") {
+    // Renovó: lo cobra el cliente (resuelve "por revisar") y adelanta la fecha +1 año.
     await consulta(
       `update public.dominio_hosting
-          set renovacion_estado='renovo', renovacion_gestionada_en=current_date, estado='activo',
+          set renovacion_estado='renovo', renovacion_gestionada_en=current_date, estado='activo', cobrable=true,
               fecha_renovacion = case when fecha_renovacion is not null then fecha_renovacion + interval '1 year' else fecha_renovacion end
         where id=$1`, [id]);
+    await consulta(
+      `insert into public.dominio_renovacion (dominio_id, resultado, valor, moneda, cobrable) values ($1,'renovo',$2,$3,true)`,
+      [id, valorOk, moneda]);
   } else if (accion === "pago_agencia") {
+    // Renovó pero lo asume TRD: no-cobrable y adelanta la fecha +1 año.
     await consulta(
       `update public.dominio_hosting
           set renovacion_estado='pago_agencia', renovacion_gestionada_en=current_date, estado='activo', cobrable=false,
               fecha_renovacion = case when fecha_renovacion is not null then fecha_renovacion + interval '1 year' else fecha_renovacion end
         where id=$1`, [id]);
+    await consulta(
+      `insert into public.dominio_renovacion (dominio_id, resultado, valor, moneda, cobrable) values ($1,'pago_agencia',$2,$3,false)`,
+      [id, valorOk, moneda]);
   } else if (accion === "no_renovo") {
     await consulta(
       `update public.dominio_hosting
           set renovacion_estado='no_renovo', renovacion_gestionada_en=current_date
         where id=$1`, [id]);
+    await consulta(
+      `insert into public.dominio_renovacion (dominio_id, resultado, valor, moneda) values ($1,'no_renovo',null,$2)`,
+      [id, moneda]);
   } else {
     await consulta(
       `update public.dominio_hosting set renovacion_estado='pendiente', renovacion_gestionada_en=null where id=$1`, [id]);

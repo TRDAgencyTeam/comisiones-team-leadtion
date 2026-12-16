@@ -13,14 +13,15 @@ const CHIP: Record<RenovacionEstado, { txt: string; cls: string }> = {
 };
 
 /**
- * Chip de estado de renovación con POPUP al pasar el cursor: marca rápido Renovó /
- * No renovó / Pagó agencia (o Editar) sin entrar a la ficha. "No renovó" deja el
- * dominio en la lista pero sin aviso ni cobro futuro. El menú se posiciona fijo
- * (anclado al botón) para que no lo recorte el scroll de la tabla.
+ * Chip de estado de renovación con POPUP al pasar el cursor. "Renovó" y "Pagó agencia"
+ * abren un mini-modal para registrar el VALOR (queda en el historial). "No renovó" y
+ * "Volver a pendiente" son directos. "Renovó" marca el dominio como cobrable (resuelve
+ * el "por revisar"); "Pagó agencia" lo deja como asumido por TRD.
  */
 export function AccionesRenovacion({ id, estado }: { id: number; estado: RenovacionEstado }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+  const [modal, setModal] = useState<null | "renovo" | "pago_agencia">(null);
   const cierre = useRef<ReturnType<typeof setTimeout> | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
   const chip = CHIP[estado] ?? CHIP.pendiente;
@@ -41,12 +42,18 @@ export function AccionesRenovacion({ id, estado }: { id: number; estado: Renovac
   const hover = (on: boolean) => (e: React.MouseEvent<HTMLElement>) => {
     e.currentTarget.style.background = on ? "var(--hover, rgba(255,255,255,.07))" : "transparent";
   };
-  const Boton = ({ accion, label }: { accion: string; label: string }) => (
+  // Acción directa (sin valor): no renovó / volver a pendiente.
+  const BotonDirecto = ({ accion, label }: { accion: string; label: string }) => (
     <form action={marcarRenovacion} style={{ margin: 0 }}>
       <input type="hidden" name="id" value={id} />
       <input type="hidden" name="accion" value={accion} />
       <button type="submit" style={itemStyle} onMouseEnter={hover(true)} onMouseLeave={hover(false)}>{label}</button>
     </form>
+  );
+  // Abre el modal de valor (renovó / pago agencia).
+  const BotonValor = ({ accion, label }: { accion: "renovo" | "pago_agencia"; label: string }) => (
+    <button type="button" style={itemStyle} onMouseEnter={hover(true)} onMouseLeave={hover(false)}
+      onClick={() => { setOpen(false); setModal(accion); }}>{label}</button>
   );
 
   return (
@@ -54,16 +61,46 @@ export function AccionesRenovacion({ id, estado }: { id: number; estado: Renovac
       <button ref={btnRef} type="button" className={`conc-badge ${chip.cls}`} onClick={() => (open ? setOpen(false) : abrir())} style={{ cursor: "pointer" }}>
         {chip.txt} ▾
       </button>
+
       {open && (
         <div onMouseEnter={abrir} onMouseLeave={cerrarPronto}
           style={{ position: "fixed", top: pos.top, left: pos.left, zIndex: 60, minWidth: 180,
                    background: "var(--card, #1b1f2a)", border: "1px solid var(--border, #333)", borderRadius: 8,
                    boxShadow: "0 8px 24px rgba(0,0,0,.35)", padding: 6, display: "grid", gap: 2 }}>
-          <Boton accion="renovo" label="✓ Renovó (+1 año)" />
-          <Boton accion="pago_agencia" label="Pagó agencia (lo asume TRD)" />
-          <Boton accion="no_renovo" label="✕ No renovó" />
-          {estado !== "pendiente" && <Boton accion="pendiente" label="↺ Volver a pendiente" />}
+          <BotonValor accion="renovo" label="✓ Renovó (+1 año)…" />
+          <BotonValor accion="pago_agencia" label="Pagó agencia (TRD)…" />
+          <BotonDirecto accion="no_renovo" label="✕ No renovó" />
+          {estado !== "pendiente" && <BotonDirecto accion="pendiente" label="↺ Volver a pendiente" />}
           <Link href={`/trd/dominios/${id}`} style={{ ...itemStyle, textDecoration: "none" }} onMouseEnter={hover(true)} onMouseLeave={hover(false)}>✎ Editar…</Link>
+        </div>
+      )}
+
+      {modal && (
+        <div className="modal-overlay" onClick={() => setModal(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3>{modal === "renovo" ? "Renovó" : "Pagó agencia (lo asume TRD)"}</h3>
+            <p className="modal-sub">
+              {modal === "renovo"
+                ? "Registra la renovación y su valor. Se marca como cobrable y la próxima renovación se agenda en un año."
+                : "La renovación la asume TRD (no se cobra al cliente). Se guarda el valor y se agenda en un año."}
+            </p>
+            <form action={marcarRenovacion}>
+              <input type="hidden" name="id" value={id} />
+              <input type="hidden" name="accion" value={modal} />
+              <label style={{ display: "block", fontSize: ".85rem", fontWeight: 600, marginBottom: 4 }}>Valor de la renovación</label>
+              <div style={{ display: "flex", gap: 8 }}>
+                <input name="valor" inputMode="decimal" placeholder="0.00" required className="modal-input" style={{ flex: 1 }} />
+                <select name="moneda" defaultValue="USD" className="modal-input" style={{ width: 90 }}>
+                  <option value="USD">USD</option>
+                  <option value="COP">COP</option>
+                </select>
+              </div>
+              <div className="modal-acciones">
+                <button type="button" className="btn-secondary" onClick={() => setModal(null)}>Volver</button>
+                <button type="submit" className="btn-primary">Guardar renovación</button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </span>
