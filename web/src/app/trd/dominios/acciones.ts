@@ -69,6 +69,45 @@ export async function eliminarDominio(formData: FormData) {
   revalidatePath("/trd/dominios");
 }
 
+/**
+ * Acción rápida de renovación (sin editar), desde el popup al pasar el cursor:
+ *  - renovo       → renovó; adelanta la fecha de renovación +1 año (vuelve a avisar el próximo).
+ *  - pago_agencia → renovó pero lo asume TRD; marca no-cobrable y adelanta +1 año.
+ *  - no_renovo    → no renovó; queda en la lista pero sin aviso ni cobro futuro.
+ *  - pendiente    → deshace (vuelve a pendiente, sin mover la fecha).
+ */
+export async function marcarRenovacion(formData: FormData) {
+  await soloAdmin();
+  await asegurarEsquemaDominios();
+  const id = Number(formData.get("id"));
+  const accion = String(formData.get("accion") ?? "");
+  if (!id || !["renovo", "pago_agencia", "no_renovo", "pendiente"].includes(accion)) return;
+
+  if (accion === "renovo") {
+    await consulta(
+      `update public.dominio_hosting
+          set renovacion_estado='renovo', renovacion_gestionada_en=current_date, estado='activo',
+              fecha_renovacion = case when fecha_renovacion is not null then fecha_renovacion + interval '1 year' else fecha_renovacion end
+        where id=$1`, [id]);
+  } else if (accion === "pago_agencia") {
+    await consulta(
+      `update public.dominio_hosting
+          set renovacion_estado='pago_agencia', renovacion_gestionada_en=current_date, estado='activo', cobrable=false,
+              fecha_renovacion = case when fecha_renovacion is not null then fecha_renovacion + interval '1 year' else fecha_renovacion end
+        where id=$1`, [id]);
+  } else if (accion === "no_renovo") {
+    await consulta(
+      `update public.dominio_hosting
+          set renovacion_estado='no_renovo', renovacion_gestionada_en=current_date
+        where id=$1`, [id]);
+  } else {
+    await consulta(
+      `update public.dominio_hosting set renovacion_estado='pendiente', renovacion_gestionada_en=null where id=$1`, [id]);
+  }
+  await flash("Actualizado");
+  revalidatePath("/trd/dominios");
+}
+
 // ── Datos iniciales leídos de las cuentas (SiteGround, Hostinger, Lovable). Idempotente:
 //    se puede volver a ejecutar sin duplicar (conflict por dominio+proveedor+cuenta). El
 //    "cobrable" y el cliente quedan por revisar (null) salvo lo que Mauro ya confirmó.

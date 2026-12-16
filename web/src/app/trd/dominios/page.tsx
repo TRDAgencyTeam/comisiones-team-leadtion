@@ -3,6 +3,7 @@ import { soloAdmin } from "@/lib/sesion";
 import { listarDominios, renovacionesPendientes, PROVEEDOR_LABEL, type DominioRow, type Proveedor } from "@/lib/dominios";
 import { InfoTip } from "@/components/InfoTip";
 import { importarDatosIniciales, eliminarDominio } from "./acciones";
+import { AccionesRenovacion } from "./AccionesRenovacion";
 
 export const metadata = { title: "Dominios y hosting" };
 export const dynamic = "force-dynamic";
@@ -23,13 +24,13 @@ function FilaDominio({ d }: { d: DominioRow }) {
       <td>{d.fechaRenovacion ? fechaLarga(d.fechaRenovacion) : <span className="cf-muted-num">—</span>}{d.autorenovacion ? <small className="cf-muted-num"> · auto</small> : null}</td>
       <td>{d.estado === "activo" ? "Activo" : d.estado === "caducado" ? <b style={{ color: "var(--bad,#dc2626)" }}>Caducado</b> : "Pausado"}</td>
       <td><Cobrable v={d.cobrable} /></td>
+      <td><AccionesRenovacion id={d.id} estado={d.renovacionEstado} /></td>
       <td className="srv">{d.clienteNombre ?? "—"}</td>
       <td className="srv">{d.nota ?? "—"}</td>
       <td className="r" style={{ whiteSpace: "nowrap" }}>
-        <Link href={`/trd/dominios/${d.id}`} className="cf-btn cf-btn-ghost" style={{ fontSize: 11, padding: "2px 8px" }}>Editar</Link>
         <form action={eliminarDominio} style={{ display: "inline" }}>
           <input type="hidden" name="id" value={d.id} />
-          <button type="submit" className="cf-btn cf-btn-ghost" style={{ fontSize: 11, padding: "2px 8px", marginLeft: 4 }}>Borrar</button>
+          <button type="submit" className="cf-btn cf-btn-ghost" style={{ fontSize: 11, padding: "2px 8px" }}>Borrar</button>
         </form>
       </td>
     </tr>
@@ -88,7 +89,7 @@ export default async function DominiosPage() {
               <h2 style={{ fontSize: 15, marginBottom: 8 }}>Por renovar este mes / vencidos</h2>
               <div className="cf-table-wrap">
                 <table className="cf-table" style={{ fontSize: 13 }}>
-                  <thead><tr><th>Dominio</th><th>Proveedor · cuenta</th><th>Renueva</th><th>¿Cobrar?</th></tr></thead>
+                  <thead><tr><th>Dominio</th><th>Proveedor · cuenta</th><th>Renueva</th><th>¿Cobrar?</th><th>Gestión</th></tr></thead>
                   <tbody>
                     {pendientes.map((p) => (
                       <tr key={p.id} className={p.dias < 0 ? "conc-warn" : ""}>
@@ -96,6 +97,7 @@ export default async function DominiosPage() {
                         <td className="srv">{PROVEEDOR_LABEL[p.proveedor]} · {p.cuenta ?? "—"}</td>
                         <td>{fechaLarga(p.fecha)} <small className="cf-muted-num">({p.dias < 0 ? `venció hace ${Math.abs(p.dias)}d` : `en ${p.dias}d`})</small></td>
                         <td><Cobrable v={p.cobrable} /></td>
+                        <td><AccionesRenovacion id={p.id} estado={p.renovacionEstado} /></td>
                       </tr>
                     ))}
                   </tbody>
@@ -113,7 +115,7 @@ export default async function DominiosPage() {
                   <div className="cf-table-wrap">
                     <table className="cf-table">
                       <thead>
-                        <tr><th>Dominio</th><th>Tipo · plan</th><th>Renueva</th><th>Estado</th><th>¿Cobrar?</th><th>Cliente</th><th>Nota</th><th></th></tr>
+                        <tr><th>Dominio</th><th>Tipo · plan</th><th>Renueva</th><th>Estado</th><th>¿Cobrar?</th><th>Renovación</th><th>Cliente</th><th>Nota</th><th></th></tr>
                       </thead>
                       <tbody>{filas.map((d) => <FilaDominio key={d.id} d={d} />)}</tbody>
                     </table>

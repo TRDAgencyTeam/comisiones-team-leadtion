@@ -16,6 +16,12 @@ export type Proveedor = "siteground" | "hostinger" | "lovable";
 export type TipoDH = "dominio" | "hosting";
 export type EstadoDH = "activo" | "caducado" | "pausado";
 /** cobrable: true = se le cobra al cliente · false = lo paga TRD (agencia) · null = por revisar. */
+/** Estado del ciclo de renovación actual (acción rápida, sin editar). */
+export type RenovacionEstado = "pendiente" | "renovo" | "no_renovo" | "pago_agencia";
+
+export const RENOVACION_LABEL: Record<RenovacionEstado, string> = {
+  pendiente: "Pendiente", renovo: "Renovó", no_renovo: "No renovó", pago_agencia: "Pagó agencia",
+};
 
 export interface DominioRow {
   id: number;
@@ -30,6 +36,7 @@ export interface DominioRow {
   clienteId: number | null;
   clienteNombre: string | null;
   estado: EstadoDH;
+  renovacionEstado: RenovacionEstado;
   nota: string | null;
 }
 
@@ -60,6 +67,9 @@ export async function asegurarEsquemaDominios(): Promise<void> {
     )`);
   await consulta(`create index if not exists idx_dominio_hosting_renovacion on public.dominio_hosting(fecha_renovacion)`);
   await consulta(`create unique index if not exists uq_dominio_hosting on public.dominio_hosting(lower(dominio), proveedor, coalesce(cuenta,''))`);
+  // Estado del ciclo de renovación (acción rápida sin editar). Idempotente.
+  await consulta(`alter table public.dominio_hosting add column if not exists renovacion_estado text not null default 'pendiente'`);
+  await consulta(`alter table public.dominio_hosting add column if not exists renovacion_gestionada_en date`);
   esquemaListo = true;
 }
 
@@ -76,6 +86,7 @@ const mapRow = (r: Record<string, unknown>): DominioRow => ({
   clienteId: r.cliente_id == null ? null : Number(r.cliente_id),
   clienteNombre: (r.cliente_nombre as string) ?? null,
   estado: String(r.estado) as EstadoDH,
+  renovacionEstado: (String(r.renovacion_estado ?? "pendiente") as RenovacionEstado),
   nota: (r.nota as string) ?? null,
 });
 
@@ -83,7 +94,7 @@ export async function listarDominios(): Promise<DominioRow[]> {
   await asegurarEsquemaDominios();
   const rows = await consulta(
     `select id, dominio, proveedor, cuenta, tipo, plan, to_char(fecha_renovacion,'YYYY-MM-DD') fecha,
-            autorenovacion, cobrable, cliente_id, cliente_nombre, estado, nota
+            autorenovacion, cobrable, cliente_id, cliente_nombre, estado, renovacion_estado, nota
        from public.dominio_hosting
       order by proveedor, cuenta nulls first, dominio`,
   );
@@ -94,7 +105,7 @@ export async function obtenerDominio(id: number): Promise<DominioRow | null> {
   await asegurarEsquemaDominios();
   const rows = await consulta(
     `select id, dominio, proveedor, cuenta, tipo, plan, to_char(fecha_renovacion,'YYYY-MM-DD') fecha,
-            autorenovacion, cobrable, cliente_id, cliente_nombre, estado, nota
+            autorenovacion, cobrable, cliente_id, cliente_nombre, estado, renovacion_estado, nota
        from public.dominio_hosting where id=$1`,
     [id],
   );
@@ -112,14 +123,18 @@ export async function hayDominios(): Promise<number> {
 export interface RenovacionPendiente {
   id: number; dominio: string; proveedor: Proveedor; cuenta: string | null; tipo: TipoDH;
   cobrable: boolean | null; clienteNombre: string | null; fecha: string; dias: number; estado: EstadoDH;
+  renovacionEstado: RenovacionEstado;
 }
 export async function renovacionesPendientes(dias = 30): Promise<RenovacionPendiente[]> {
   const hoy = hoyISO();
+  // "No renovó" queda en la lista pero NO se avisa ni se cobra a futuro.
   const rows = await consulta(
     `select id, dominio, proveedor, cuenta, tipo, cobrable, cliente_nombre, estado,
+            coalesce(renovacion_estado,'pendiente') renovacion_estado,
             to_char(fecha_renovacion,'YYYY-MM-DD') fecha, (fecha_renovacion - $1::date) dias
        from public.dominio_hosting
-      where estado <> 'pausado' and fecha_renovacion is not null
+      where estado <> 'pausado' and coalesce(renovacion_estado,'pendiente') <> 'no_renovo'
+        and fecha_renovacion is not null
         and fecha_renovacion <= ($1::date + (($2::int)::text || ' days')::interval)
       order by fecha_renovacion asc`,
     [hoy, dias],
@@ -130,5 +145,6 @@ export async function renovacionesPendientes(dias = 30): Promise<RenovacionPendi
     cobrable: r.cobrable == null ? null : Boolean(r.cobrable),
     clienteNombre: (r.cliente_nombre as string) ?? null,
     fecha: String(r.fecha), dias: Number(r.dias), estado: String(r.estado) as EstadoDH,
+    renovacionEstado: String(r.renovacion_estado ?? "pendiente") as RenovacionEstado,
   }));
 }
