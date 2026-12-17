@@ -148,7 +148,76 @@ export async function asegurarRecurrentesDelMes(mes: string): Promise<number> {
                = translate(lower(trim(f.cliente_nombre)), 'áéíóúüñÁÉÍÓÚÜÑ', 'aeiouunAEIOUUN'))`,
     [primer, anterior],
   );
+
+  // Copia las LÍNEAS (factura_item) del mes anterior a cada clon recién creado.
+  // Sin esto, el clon se quedaba sin ítems y el detalle colapsaba varios servicios
+  // en una sola línea no editable (bug de "Social Media Advance" sumado al plan).
+  await consulta(
+    `insert into public.factura_item (factura_id, servicio_clave, concepto, monto, orden)
+     select fnew.id, it.servicio_clave, it.concepto, it.monto, it.orden
+       from public.factura_item it
+       join public.factura_mensual fold on fold.id = it.factura_id and fold.mes = $2 and fold.recurrente = true
+       join public.factura_mensual fnew on fnew.mes = $1 and fnew.recurrente = true
+            and ( (fnew.cliente_id is not null and fnew.cliente_id = fold.cliente_id)
+                  or (fnew.cliente_id is null and fold.cliente_id is null
+                      and translate(lower(trim(fnew.cliente_nombre)), 'áéíóúüñÁÉÍÓÚÜÑ', 'aeiouunAEIOUUN')
+                        = translate(lower(trim(fold.cliente_nombre)), 'áéíóúüñÁÉÍÓÚÜÑ', 'aeiouunAEIOUUN')) )
+      where not exists (select 1 from public.factura_item x where x.factura_id = fnew.id)`,
+    [primer, anterior],
+  );
   return res.length ?? 0;
+}
+
+/**
+ * Repara meses ya creados ANTES del fix anterior: facturas recurrentes que quedaron
+ * SIN líneas (factura_item) y por eso muestran todos los servicios colapsados en un
+ * solo ítem no editable. Para cada una busca la factura anterior de la misma persona
+ * cuyas líneas SUMEN EXACTO su total (así no cambia el valor, solo lo divide) y copia
+ * esas líneas. Seguro e idempotente: solo actúa si faltan líneas y la suma cuadra.
+ */
+export async function repararItemsDelMes(mes: string): Promise<number> {
+  const primer = primerDiaMes(mes);
+  const faltan = await consulta(
+    `select f.id, f.cliente_id, f.cliente_nombre, f.facturado
+       from public.factura_mensual f
+      where f.mes = $1 and f.recurrente = true and f.estado <> 'anulado'
+        and not exists (select 1 from public.factura_item x where x.factura_id = f.id)`,
+    [primer],
+  );
+  let reparadas = 0;
+  for (const f of faltan as Record<string, unknown>[]) {
+    const fid = Number(f.id);
+    const total = Number(f.facturado ?? 0);
+    const previas = await consulta(
+      `select fp.id
+         from public.factura_mensual fp
+        where fp.mes < $1
+          and ( ($2::bigint is not null and fp.cliente_id = $2)
+                or ($2::bigint is null and translate(lower(trim(fp.cliente_nombre)),'áéíóúüñÁÉÍÓÚÜÑ','aeiouunAEIOUUN')
+                      = translate(lower(trim($3)),'áéíóúüñÁÉÍÓÚÜÑ','aeiouunAEIOUUN')) )
+          and exists (select 1 from public.factura_item x where x.factura_id = fp.id)
+        order by fp.mes desc`,
+      [primer, f.cliente_id ?? null, f.cliente_nombre ?? ""],
+    );
+    for (const pf of previas as Record<string, unknown>[]) {
+      const items = await consulta(
+        `select servicio_clave, concepto, monto, orden from public.factura_item where factura_id = $1 order by orden, id`,
+        [Number(pf.id)],
+      );
+      const suma = (items as Record<string, unknown>[]).reduce((s, it) => s + num(it.monto), 0);
+      if (items.length >= 2 && Math.abs(suma - total) < 0.5) {
+        for (const it of items as Record<string, unknown>[]) {
+          await consulta(
+            `insert into public.factura_item (factura_id, servicio_clave, concepto, monto, orden) values ($1,$2,$3,$4,$5)`,
+            [fid, (it.servicio_clave as string) ?? null, String(it.concepto), num(it.monto), Number(it.orden ?? 0)],
+          );
+        }
+        reparadas++;
+        break;
+      }
+    }
+  }
+  return reparadas;
 }
 
 export interface ServicioLeadtion { clienteNombre: string; concepto: string; esReactivacion: boolean; valorUsd: number; }
@@ -206,6 +275,7 @@ export interface VistaFacturacion {
 
 export async function vistaFacturacion(mes: string): Promise<VistaFacturacion> {
   await asegurarRecurrentesDelMes(mes); // lazy: deja el mes listo
+  await repararItemsDelMes(mes); // repara clones viejos sin líneas (servicios colapsados)
   const primer = primerDiaMes(mes);
   const [rows, fx, leadtion, membresias] = await Promise.all([
     consulta(`select * from public.factura_mensual where mes = $1
