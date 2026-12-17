@@ -15,7 +15,7 @@ import { estadisticasClientes } from "@/lib/clientes";
 import { resumenDelMes } from "@/lib/egresos";
 import { vistaFacturacion } from "@/lib/facturacion";
 import { calcularPnL } from "@/lib/pnl";
-import { listarGastos } from "@/lib/gastos-fijos";
+import { listarGastos, historialCobrosGasto } from "@/lib/gastos-fijos";
 import { renovacionesPendientes } from "@/lib/dominios";
 
 export interface Respuesta {
@@ -56,7 +56,7 @@ export async function consultaResumenMes(mes?: string): Promise<Respuesta> {
     `   └ Leadtion (licencias+soporte): ${usd(r.ingresos.leadtion)}\n` +
     `   └ Colombia (antes de IVA): ${cop(r.ingresos.colombiaCop.antes)}\n` +
     `• Egresos (afectan utilidad): <b>${usd(r.egresos.totalAfectan)}</b>\n` +
-    `• Utilidad neta: <b>${usd(r.utilidadNeta)}</b>  (margen ${(r.margen * 100).toFixed(1)}%)\n` +
+    `• Utilidad neta: <b>${usd(r.utilidadNeta)}</b>  (margen ${r.margen.toFixed(1)}%)\n` +
     `   └ Diezmo (10%): ${usd(r.diezmo)}`;
   return { texto, enlace: link("/trd/clientes/facturacion") };
 }
@@ -107,28 +107,50 @@ export async function consultaLeadtion(): Promise<Respuesta> {
   return { texto, enlace: link("/") };
 }
 
-/** Costo de una herramienta/suscripción por nombre (búsqueda flexible). */
-export async function consultaHerramienta(nombre: string): Promise<Respuesta> {
+/** Costo de una herramienta/suscripción por nombre (búsqueda tolerante). Si se da un
+ *  mes (YYYY-MM), devuelve el costo congelado de ESE mes (historial de egresos). */
+export async function consultaHerramienta(nombre: string, mes?: string): Promise<Respuesta> {
   const q = (nombre || "").trim().toLowerCase();
+  if (!q) return { texto: "¿De cuál herramienta quieres el costo? Dame el nombre.", enlace: link("/trd/gastos-fijos") };
   const gastos = await listarGastos();
-  const hits = gastos.filter(
-    (g) => g.activo && g.nombre.toLowerCase().includes(q) && q.length > 0,
-  );
+  const palabras = q.split(/\s+/).filter((w) => w.length >= 3);
+  const hits = gastos.filter((g) => {
+    const n = g.nombre.toLowerCase();
+    return n.includes(q) || palabras.some((w) => n.includes(w));
+  });
   if (hits.length === 0) {
     return {
-      texto: `No encontré una herramienta/gasto que contenga «${esc(nombre)}». Mira la lista en Gastos fijos.`,
+      texto: `No encontré una herramienta/gasto que coincida con «${esc(nombre)}». Revisa el nombre exacto en Gastos fijos.`,
       enlace: link("/trd/gastos-fijos"),
     };
   }
+
+  // Mes específico → costo congelado de ese mes (snapshot en egreso_mensual).
+  if (mes && /^\d{4}-\d{2}$/.test(mes)) {
+    const partes: string[] = [];
+    for (const g of hits.slice(0, 4)) {
+      const hist = await historialCobrosGasto(g.id, g.nombre, g.categoria);
+      const fila = hist.find((h) => h.mes === mes);
+      if (fila) partes.push(`• <b>${esc(g.nombre)}</b> en ${mes}: ${usd(fila.usd)}${fila.cop != null ? ` (${cop(fila.cop)})` : ""}`);
+      else partes.push(`• <b>${esc(g.nombre)}</b>: sin registro en ${mes} (puede que no estuviera activo ese mes).`);
+    }
+    return { texto: `<b>Costo por mes</b>\n${partes.join("\n")}`, enlace: link("/trd/gastos-fijos") };
+  }
+
+  // Sin mes → costo configurado actual.
   const lineas = hits
     .slice(0, 8)
     .map((g) => {
       const monto = g.moneda === "USD" ? usd(g.valor) : cop(g.valor);
       const porP = g.porPersona ? " / persona" : "";
-      return `• <b>${esc(g.nombre)}</b>: ${monto}${porP} (${g.recurrencia})`;
+      const inact = g.activo ? "" : " (inactivo)";
+      return `• <b>${esc(g.nombre)}</b>: ${monto}${porP} (${g.recurrencia})${inact}`;
     })
     .join("\n");
-  return { texto: `<b>Herramientas que coinciden</b>\n${lineas}`, enlace: link("/trd/gastos-fijos") };
+  return {
+    texto: `<b>Herramientas que coinciden</b>\n${lineas}\n\n<i>Tip: puedes pedir un mes puntual, ej. «costo de Gather en 2026-10».</i>`,
+    enlace: link("/trd/gastos-fijos"),
+  };
 }
 
 /** Dominios/hosting que renuevan pronto (≤30 días) o ya vencieron. */

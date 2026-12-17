@@ -9,6 +9,7 @@ import "server-only";
  * le devolvemos los datos; él redacta la respuesta en español. NADA modifica datos.
  */
 
+import { hoyISO, mesHoyISO } from "@/lib/fecha";
 import {
   consultaClientes,
   consultaResumenMes,
@@ -23,12 +24,18 @@ import {
 const MODEL = "claude-haiku-5-5";
 const ENDPOINT = "https://api.anthropic.com/v1/messages";
 
-const SYSTEM = `Eres el asistente de consulta de TRD Agency / Leadtion, por Telegram, para Mauro (el dueño).
-Respondes SIEMPRE en español, claro y conciso, con cifras exactas tomadas de las herramientas.
-NUNCA inventes números: si necesitas un dato, llama a la herramienta correspondiente.
-Eres de SOLO LECTURA: no puedes crear, facturar ni modificar nada; si te lo piden, dilo y sugiere hacerlo en la plataforma.
-Los montos vienen formateados (US$ o $ COP); respétalos tal cual. Si una pregunta es ambigua, pide una aclaración breve.
-Usa el mes actual salvo que especifiquen otro (formato YYYY-MM).`;
+function sistema(): string {
+  return `Eres el asistente de TRD Agency / Leadtion por Telegram, para Mauro (el dueño). Eres de SOLO LECTURA.
+Hoy es ${hoyISO()} (mes actual: ${mesHoyISO()}).
+
+Cómo actúas:
+- Responde SIEMPRE en español, directo y breve, con las cifras EXACTAS que devuelven las herramientas. Nunca inventes números.
+- Sé proactivo y entiende lenguaje natural: "este mes", "octubre", "el mes pasado", "cuánto cuesta Gather". Convierte los meses a formato YYYY-MM tú mismo (ej. "octubre 2026" → 2026-10) y si no dicen mes, usa el actual. NO le pidas al usuario que reformule ni que te dé el formato.
+- Si una pregunta necesita datos, LLAMA a la herramienta correspondiente sin dudar; puedes llamar varias si hace falta para responder completo. Para el costo de una herramienta en un mes pasado, pasa "mes" a costo_herramienta.
+- No eres capaz de crear, facturar ni modificar nada. Si te lo piden, dilo en una línea y sugiere hacerlo en la plataforma.
+
+Formato de salida (IMPORTANTE): usa SOLO HTML de Telegram para resaltar: <b>negrita</b>, <i>cursiva</i>. NO uses Markdown: nada de asteriscos (**), ni almohadillas (#), ni guiones bajos para negrita. Para listas usa "• " al inicio de la línea.`;
+}
 
 // Definición de herramientas (solo lectura).
 const TOOLS = [
@@ -37,7 +44,7 @@ const TOOLS = [
   { name: "facturacion_mes", description: "Facturación del mes: ingreso de agencia, servicios, membresías y cuántas facturas faltan por cobrar.", input_schema: { type: "object", properties: { mes: { type: "string", description: "Mes YYYY-MM, opcional" } } } },
   { name: "egresos_mes", description: "Egresos del mes: total que afecta utilidad, lo que sale de caja y los mayores gastos.", input_schema: { type: "object", properties: { mes: { type: "string", description: "Mes YYYY-MM, opcional" } } } },
   { name: "leadtion", description: "Ingreso Leadtion detallado del mes actual: cuentas activas, licencias, servicios, API vendida y neto.", input_schema: { type: "object", properties: {} } },
-  { name: "costo_herramienta", description: "Costo de una herramienta o suscripción por nombre (ej. 'ClickUp', 'WhatsApp API', 'Gather').", input_schema: { type: "object", properties: { nombre: { type: "string", description: "Nombre o parte del nombre de la herramienta" } }, required: ["nombre"] } },
+  { name: "costo_herramienta", description: "Costo de una herramienta o suscripción por nombre (ej. 'ClickUp', 'WhatsApp API', 'Gather'). Si quieres el costo de un mes pasado, pasa 'mes'.", input_schema: { type: "object", properties: { nombre: { type: "string", description: "Nombre o parte del nombre de la herramienta" }, mes: { type: "string", description: "Mes YYYY-MM, opcional: costo congelado de ese mes" } }, required: ["nombre"] } },
   { name: "renovaciones", description: "Dominios y hosting que renuevan en los próximos 30 días o ya vencieron.", input_schema: { type: "object", properties: {} } },
 ];
 
@@ -48,7 +55,7 @@ async function ejecutarHerramienta(name: string, input: Record<string, unknown>)
     case "facturacion_mes": return consultaFacturacion(input.mes as string | undefined);
     case "egresos_mes": return consultaEgresos(input.mes as string | undefined);
     case "leadtion": return consultaLeadtion();
-    case "costo_herramienta": return consultaHerramienta((input.nombre as string) || "");
+    case "costo_herramienta": return consultaHerramienta((input.nombre as string) || "", input.mes as string | undefined);
     case "renovaciones": return consultaRenovaciones();
     default: return { texto: `Herramienta desconocida: ${name}` };
   }
@@ -56,6 +63,20 @@ async function ejecutarHerramienta(name: string, input: Record<string, unknown>)
 
 interface BloqueContenido { type: string; text?: string; id?: string; name?: string; input?: Record<string, unknown>; [k: string]: unknown }
 interface RespuestaIA { texto: string; enlaces: { label: string; url: string }[] }
+
+/**
+ * Prepara el texto del modelo para parse_mode=HTML de Telegram: primero escapa
+ * &<> (para que un "< 10%" no rompa el parseo), luego convierte el Markdown que
+ * el modelo igual suele soltar (**negrita**, ## títulos) a HTML de Telegram.
+ */
+function formatearParaTelegram(s: string): string {
+  let t = s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  t = t.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>"); // **negrita**
+  t = t.replace(/__(.+?)__/g, "<b>$1</b>"); // __negrita__
+  t = t.replace(/^#{1,6}\s*(.+)$/gm, "<b>$1</b>"); // # título
+  t = t.replace(/^\s*[-*]\s+/gm, "• "); // viñetas - / * → •
+  return t.trim();
+}
 
 /** Procesa un mensaje del usuario con el cerebro IA y devuelve la respuesta + enlaces. */
 export async function responderConIA(mensaje: string): Promise<RespuestaIA> {
@@ -76,7 +97,7 @@ export async function responderConIA(mensaje: string): Promise<RespuestaIA> {
           "x-api-key": apiKey,
           "anthropic-version": "2023-06-01",
         },
-        body: JSON.stringify({ model: MODEL, max_tokens: 1024, system: SYSTEM, tools: TOOLS, messages }),
+        body: JSON.stringify({ model: MODEL, max_tokens: 1024, system: sistema(), tools: TOOLS, messages }),
       });
 
       if (!resp.ok) {
@@ -102,9 +123,10 @@ export async function responderConIA(mensaje: string): Promise<RespuestaIA> {
         continue; // otra vuelta para que redacte con los datos
       }
 
-      // Respuesta final: junta los bloques de texto.
-      const texto = bloques.filter((b) => b.type === "text").map((b) => b.text || "").join("\n").trim();
-      return { texto: texto || "No tengo una respuesta para eso.", enlaces: [...enlaces].map(([url, label]) => ({ label, url })) };
+      // Respuesta final: junta los bloques de texto y lo pasa a HTML de Telegram.
+      const crudo = bloques.filter((b) => b.type === "text").map((b) => b.text || "").join("\n").trim();
+      const texto = crudo ? formatearParaTelegram(crudo) : "No tengo una respuesta para eso.";
+      return { texto, enlaces: [...enlaces].map(([url, label]) => ({ label, url })) };
     }
     return { texto: "La consulta tomó demasiados pasos. Intenta preguntarlo más directo.", enlaces: [...enlaces].map(([url, label]) => ({ label, url })) };
   } catch {
