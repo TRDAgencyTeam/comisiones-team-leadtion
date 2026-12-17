@@ -39,7 +39,8 @@ Tienes dos vías:
 Reglas para consultar_datos:
 - Solo SELECT/WITH, una sola instrucción. Nombres de tabla con esquema public.
 - Las tablas y columnas están en español. Filtra texto sin distinguir acentos/mayúsculas con: translate(lower(col),'áéíóú','aeiou') ilike '%...%'.
-- Cuando el usuario nombre a una persona/cliente, búscalo por nombre aproximado.
+- Cuando el usuario nombre a una persona/cliente, búscalo por nombre aproximado. Los colaboradores/empleados están en la tabla "colaboradores"; sus pagos/nómina suelen estar en "egreso_mensual" (por concepto/subcategoría) y, si aplica, en tablas que empiecen por "reg_".
+- SÉ EFICIENTE: haz como máximo 3–4 consultas. Si no hallas el dato exacto a la primera, prueba otra tabla o columna relacionada, pero no te alargues; da tu mejor respuesta con lo que encuentres y di de dónde salió.
 - Devuelve al usuario una respuesta clara en español a partir de las filas; no muestres el SQL ni el JSON crudo salvo que lo pida.
 
 Esquema de la base (tabla(columnas)):
@@ -81,15 +82,31 @@ interface BloqueContenido { type: string; text?: string; id?: string; name?: str
 interface RespuestaIA { texto: string; enlaces: { label: string; url: string }[] }
 
 /**
- * Prepara el texto del modelo para parse_mode=HTML de Telegram: primero escapa
- * &<> (para que un "< 10%" no rompa el parseo), luego convierte el Markdown que
- * el modelo igual suele soltar (**negrita**, ## títulos) a HTML de Telegram.
+ * Prepara el texto del modelo para parse_mode=HTML de Telegram:
+ *  1. Convierte el Markdown que el modelo igual suele soltar (**negrita**) a <b>.
+ *  2. PROTEGE las etiquetas permitidas de Telegram (<b> <i> <u> <s> <code> <pre>)
+ *     con marcadores, para no escaparlas.
+ *  3. Escapa el resto de &<> (así un "< 10%" no rompe el parseo).
+ *  4. Restaura las etiquetas protegidas.
+ * Resultado: las etiquetas reales funcionan y cualquier < > suelto queda seguro.
  */
 function formatearParaTelegram(s: string): string {
-  let t = s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  let t = s;
   t = t.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>"); // **negrita**
   t = t.replace(/__(.+?)__/g, "<b>$1</b>"); // __negrita__
   t = t.replace(/^#{1,6}\s*(.+)$/gm, "<b>$1</b>"); // # título
+
+  // Protege etiquetas permitidas.
+  const tags: string[] = [];
+  t = t.replace(/<\/?(?:b|i|u|s|code|pre)>/gi, (m) => {
+    tags.push(m.toLowerCase());
+    return `${tags.length - 1}`;
+  });
+  // Escapa el resto.
+  t = t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  // Restaura etiquetas.
+  t = t.replace(/(\d+)/g, (_, n) => tags[Number(n)] ?? "");
+
   t = t.replace(/^\s*[-*]\s+/gm, "• "); // viñetas - / * → •
   return t.trim();
 }
@@ -105,28 +122,29 @@ export async function responderConIA(mensaje: string): Promise<RespuestaIA> {
   const enlaces = new Map<string, string>(); // enlace → label (dedup)
   const sys = await sistema();
 
-  try {
-    for (let i = 0; i < 6; i++) {
-      const resp = await fetch(ENDPOINT, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-api-key": apiKey,
-          "anthropic-version": "2023-06-01",
-        },
-        body: JSON.stringify({ model: MODEL, max_tokens: 1024, system: sys, tools: TOOLS, messages }),
-      });
+  const MAX_PASOS = 9;
+  const salida = (texto: string) => ({ texto, enlaces: [...enlaces].map(([url, label]) => ({ label, url })) });
 
+  async function llamar(conHerramientas: boolean) {
+    const resp = await fetch(ENDPOINT, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": apiKey!, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({ model: MODEL, max_tokens: 1024, system: sys, messages, ...(conHerramientas ? { tools: TOOLS } : {}) }),
+    });
+    return resp;
+  }
+
+  try {
+    for (let i = 0; i < MAX_PASOS; i++) {
+      const resp = await llamar(true);
       if (!resp.ok) {
         const detalle = await resp.text().catch(() => "");
-        return { texto: `⚠️ El asistente no pudo responder (API ${resp.status}). ${detalle.slice(0, 120)}`, enlaces: [] };
+        return salida(`⚠️ El asistente no pudo responder (API ${resp.status}). ${detalle.slice(0, 120)}`);
       }
-
       const data = (await resp.json()) as { content: BloqueContenido[]; stop_reason: string };
       const bloques = data.content || [];
 
       if (data.stop_reason === "tool_use") {
-        // Ejecuta cada herramienta pedida y devuelve los resultados.
         messages.push({ role: "assistant", content: bloques });
         const resultados: unknown[] = [];
         for (const b of bloques) {
@@ -137,16 +155,24 @@ export async function responderConIA(mensaje: string): Promise<RespuestaIA> {
           }
         }
         messages.push({ role: "user", content: resultados });
-        continue; // otra vuelta para que redacte con los datos
+        continue;
       }
 
-      // Respuesta final: junta los bloques de texto y lo pasa a HTML de Telegram.
       const crudo = bloques.filter((b) => b.type === "text").map((b) => b.text || "").join("\n").trim();
-      const texto = crudo ? formatearParaTelegram(crudo) : "No tengo una respuesta para eso.";
-      return { texto, enlaces: [...enlaces].map(([url, label]) => ({ label, url })) };
+      return salida(crudo ? formatearParaTelegram(crudo) : "No tengo una respuesta para eso.");
     }
-    return { texto: "La consulta tomó demasiados pasos. Intenta preguntarlo más directo.", enlaces: [...enlaces].map(([url, label]) => ({ label, url })) };
+
+    // Se agotaron los pasos: una última llamada SIN herramientas para que
+    // responda en español con lo que ya recopiló (en vez de rendirse).
+    messages.push({ role: "user", content: "Responde ahora en español, con lo que ya averiguaste. No uses más herramientas." });
+    const resp = await llamar(false);
+    if (resp.ok) {
+      const data = (await resp.json()) as { content: BloqueContenido[] };
+      const crudo = (data.content || []).filter((b) => b.type === "text").map((b) => b.text || "").join("\n").trim();
+      if (crudo) return salida(formatearParaTelegram(crudo));
+    }
+    return salida("No logré armar la respuesta completa. Intenta preguntarlo más directo o dímelo de otra forma.");
   } catch {
-    return { texto: "⚠️ Hubo un problema de red consultando el asistente. Intenta de nuevo.", enlaces: [] };
+    return salida("⚠️ Hubo un problema de red consultando el asistente. Intenta de nuevo.");
   }
 }
