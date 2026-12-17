@@ -316,19 +316,29 @@ export async function obtenerFactura(id: number): Promise<FacturaRow | null> {
   return rows.length ? mapRow(rows[0]!) : null;
 }
 
-export interface FacturaItem { id: number | null; servicioClave: string | null; concepto: string; monto: number }
+export interface FacturaItem { id: number | null; servicioClave: string | null; concepto: string; monto: number; detalle?: string | null }
+
+/** Columna `detalle` en factura_item (adicionales/upgrades por línea), auto-creada
+ *  la primera vez. No depende de aplicar la migración a mano. */
+let _itemDetalle = false;
+export async function asegurarItemDetalle(): Promise<void> {
+  if (_itemDetalle) return;
+  await consulta(`alter table public.factura_item add column if not exists detalle text`).catch(() => {});
+  _itemDetalle = true;
+}
 
 /** Servicios (líneas) de una factura. Si no tiene ítems, devuelve uno sintético
  *  a partir de la propia factura (para editarla y crear los ítems reales). */
 export async function itemsDeFactura(f: FacturaRow): Promise<FacturaItem[]> {
+  await asegurarItemDetalle();
   const rows = await consulta(
-    `select id, servicio_clave, concepto, monto from public.factura_item where factura_id = $1 order by orden, id`,
+    `select id, servicio_clave, concepto, monto, detalle from public.factura_item where factura_id = $1 order by orden, id`,
     [f.id],
   );
   if (rows.length > 0) {
     return rows.map((r: Record<string, unknown>) => ({
       id: Number(r.id), servicioClave: (r.servicio_clave as string) ?? null,
-      concepto: String(r.concepto), monto: num(r.monto),
+      concepto: String(r.concepto), monto: num(r.monto), detalle: (r.detalle as string) ?? null,
     }));
   }
   // Sin ítems: si el texto importado trae cada servicio con su monto ("Meta Ads +
@@ -348,14 +358,15 @@ export async function itemsDeFactura(f: FacturaRow): Promise<FacturaItem[]> {
 export async function lineasDeFacturas(filas: FacturaRow[]): Promise<Map<number, LineaServicio[]>> {
   const out = new Map<number, LineaServicio[]>();
   if (!filas.length) return out;
+  await asegurarItemDetalle();
   const rows = await consulta(
-    `select factura_id, concepto, monto from public.factura_item where factura_id = any($1::bigint[]) order by factura_id, orden, id`,
+    `select factura_id, concepto, monto, detalle from public.factura_item where factura_id = any($1::bigint[]) order by factura_id, orden, id`,
     [filas.map((f) => f.id)],
   );
   for (const r of rows as Record<string, unknown>[]) {
     const id = Number(r.factura_id);
     if (!out.has(id)) out.set(id, []);
-    out.get(id)!.push({ concepto: String(r.concepto), monto: num(r.monto) });
+    out.get(id)!.push({ concepto: String(r.concepto), monto: num(r.monto), detalle: (r.detalle as string) ?? null });
   }
   for (const f of filas) if (!out.has(f.id)) out.set(f.id, lineasDesdeTexto(f.servicios, f.precioDesglose, f.facturado));
   return out;

@@ -39,7 +39,7 @@ export function calcCOL(facturadoCop: number, ivaPct: number, tasa: number) {
   return { iva, copConIva: r2(facturadoCop + iva), netoUsd: tasa > 0 ? r2(facturadoCop / tasa) : 0 };
 }
 
-export interface LineaServicio { concepto: string; monto: number | null }
+export interface LineaServicio { concepto: string; monto: number | null; detalle?: string | null }
 
 /** "$345.000" / "$520" → número; null si el trozo no es solo un monto (ej. "$897 (mes 6)"). */
 function montoSuelto(s: string): number | null {

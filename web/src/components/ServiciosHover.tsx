@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import type { LineaServicio } from "@/lib/facturacion-calc";
 
 const fmt = (n: number, m: "USD" | "COP") =>
@@ -37,7 +37,10 @@ export function ServiciosHover({
         <span className={`srv-pop${pos.arriba ? " arriba" : ""}`} role="tooltip" style={{ top: pos.top, left: pos.left }}>
           <span className="srv-pop-h">Servicios · {moneda}{esCOL ? " (antes de IVA)" : ""}</span>
           {lineas.map((l, i) => (
-            <span key={i} className="srv-pop-l"><span>{l.concepto}</span><b>{l.monto != null ? fmt(l.monto, moneda) : "—"}</b></span>
+            <Fragment key={i}>
+              <span className="srv-pop-l"><span>{l.concepto}</span><b>{l.monto != null ? fmt(l.monto, moneda) : "—"}</b></span>
+              {l.detalle ? <span className="srv-pop-det">{l.detalle}</span> : null}
+            </Fragment>
           ))}
           {paquete && <span className="srv-pop-nota">Paquete: un solo precio por todos los servicios.</span>}
           <span className="srv-pop-l tot"><span>Total{esCOL ? " antes de IVA" : ""}</span><b>{fmt(total, moneda)}</b></span>

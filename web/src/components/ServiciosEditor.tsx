@@ -101,6 +101,15 @@ export function ServiciosEditor({
             <input type="hidden" name="itemClave" value={it.servicioClave ?? ""} />
             <input type="hidden" name="itemConcepto" value={conceptoEnvio} />
             <input type="hidden" name="itemMonto" value={Math.round((it.monto || 0) * 100) / 100} />
+            <input
+              type="text"
+              className="cf-item-detalle"
+              name="itemDetalle"
+              value={it.detalle ?? ""}
+              onChange={(e) => setItem(i, { detalle: e.target.value })}
+              placeholder="Detalle / adicionales (ej. 15 publicaciones, 3 reels) — opcional"
+              title="Adicionales o upgrades de este servicio para este cliente. Aparece en el detalle de la factura."
+            />
           </div>
         );
       })}

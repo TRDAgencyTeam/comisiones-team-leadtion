@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { consulta } from "@/lib/db";
 import { soloAdmin } from "@/lib/sesion";
-import { primerDiaMes } from "@/lib/facturacion";
+import { primerDiaMes, asegurarItemDetalle } from "@/lib/facturacion";
 import { tasaUsdCop } from "@/lib/fx";
 import { crearClienteCompleto, recomputarPagosDeCliente, type NuevoClienteInput } from "@/app/membresias/acciones";
 import { registrarComisionComercial, COMERCIAL_DESDE } from "@/lib/comercial";
@@ -550,7 +550,9 @@ export async function guardarServiciosFactura(formData: FormData) {
   const claves = formData.getAll("itemClave").map((v) => String(v));
   const conceptos = formData.getAll("itemConcepto").map((v) => String(v).trim());
   const montos = formData.getAll("itemMonto").map((v) => n(v));
+  const detalles = formData.getAll("itemDetalle").map((v) => String(v).trim());
 
+  await asegurarItemDetalle();
   await consulta(`delete from public.factura_item where factura_id = $1`, [facturaId]);
   let total = 0; const nombres: string[] = []; let primerClave: string | null = null;
   for (let i = 0; i < conceptos.length; i++) {
@@ -562,8 +564,8 @@ export async function guardarServiciosFactura(formData: FormData) {
     total += monto;
     if (concepto) nombres.push(concepto);
     await consulta(
-      `insert into public.factura_item (factura_id, servicio_clave, concepto, monto, orden) values ($1,$2,$3,$4,$5)`,
-      [facturaId, clave, concepto || "Servicio", monto, i],
+      `insert into public.factura_item (factura_id, servicio_clave, concepto, monto, orden, detalle) values ($1,$2,$3,$4,$5,$6)`,
+      [facturaId, clave, concepto || "Servicio", monto, i, detalles[i] || null],
     );
   }
   await consulta(
