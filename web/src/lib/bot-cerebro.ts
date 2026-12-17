@@ -20,21 +20,32 @@ import {
   consultaRenovaciones,
   type Respuesta,
 } from "@/lib/bot-consultas";
+import { consultarSQL, esquemaResumen } from "@/lib/bot-sql";
 
 const MODEL = "claude-haiku-5-5";
 const ENDPOINT = "https://api.anthropic.com/v1/messages";
 
-function sistema(): string {
-  return `Eres el asistente de TRD Agency / Leadtion por Telegram, para Mauro (el dueño). Eres de SOLO LECTURA.
+async function sistema(): Promise<string> {
+  const esquema = await esquemaResumen().catch(() => "");
+  return `Eres el asistente personal de TRD Agency / Leadtion por Telegram, para Mauro (el dueño). Eres de SOLO LECTURA: puedes consultar todo, pero NO crear, facturar ni modificar nada.
 Hoy es ${hoyISO()} (mes actual: ${mesHoyISO()}).
 
-Cómo actúas:
-- Responde SIEMPRE en español, directo y breve, con las cifras EXACTAS que devuelven las herramientas. Nunca inventes números.
-- Sé proactivo y entiende lenguaje natural: "este mes", "octubre", "el mes pasado", "cuánto cuesta Gather". Convierte los meses a formato YYYY-MM tú mismo (ej. "octubre 2026" → 2026-10) y si no dicen mes, usa el actual. NO le pidas al usuario que reformule ni que te dé el formato.
-- Si una pregunta necesita datos, LLAMA a la herramienta correspondiente sin dudar; puedes llamar varias si hace falta para responder completo. Para el costo de una herramienta en un mes pasado, pasa "mes" a costo_herramienta.
-- No eres capaz de crear, facturar ni modificar nada. Si te lo piden, dilo en una línea y sugiere hacerlo en la plataforma.
+Tu trabajo es responder CUALQUIER pregunta sobre el negocio buscando en la base de datos, como si entraras a la plataforma. Actúa con iniciativa: entiende lenguaje natural ("¿quién está en mora?", "dame el correo de Elisa", "¿cuántos clientes de agencia tengo?", "¿qué dominios están en SiteGround?", "¿cuánto le he pagado a Oriana?"). Nunca le pidas al usuario que reformule ni que te dé formatos; deduce tú el mes (ej. "octubre 2026" → 2026-10) y usa el actual si no lo dicen.
 
-Formato de salida (IMPORTANTE): usa SOLO HTML de Telegram para resaltar: <b>negrita</b>, <i>cursiva</i>. NO uses Markdown: nada de asteriscos (**), ni almohadillas (#), ni guiones bajos para negrita. Para listas usa "• " al inicio de la línea.`;
+Tienes dos vías:
+1) Herramientas CURADAS (úsalas para cifras que llevan reglas de negocio): resumen_mes, facturacion_mes, egresos_mes, leadtion, costo_herramienta, estado_clientes, renovaciones. Dan los números YA calculados como la plataforma (corte-consciente, etc.). Prefiérelas para ingresos, egresos, utilidad, facturación, ingreso Leadtion y costo de herramientas.
+2) consultar_datos: ejecuta un SELECT de solo lectura sobre la base para TODO lo demás (buscar clientes, correos, estados, listas, conteos, pagos a afiliados, dominios por proveedor, contratos, etc.). Escribe SQL de Postgres válido usando el esquema de abajo. Si una consulta falla, lee el error y corrígela. Siempre en minúsculas de palabras clave y con LIMIT razonable.
+
+Reglas para consultar_datos:
+- Solo SELECT/WITH, una sola instrucción. Nombres de tabla con esquema public.
+- Las tablas y columnas están en español. Filtra texto sin distinguir acentos/mayúsculas con: translate(lower(col),'áéíóú','aeiou') ilike '%...%'.
+- Cuando el usuario nombre a una persona/cliente, búscalo por nombre aproximado.
+- Devuelve al usuario una respuesta clara en español a partir de las filas; no muestres el SQL ni el JSON crudo salvo que lo pida.
+
+Esquema de la base (tabla(columnas)):
+${esquema}
+
+Formato de salida (IMPORTANTE): usa SOLO HTML de Telegram para resaltar: <b>negrita</b>, <i>cursiva</i>. NADA de Markdown (ni ** ni #). Para listas usa "• " al inicio de línea. Sé breve.`;
 }
 
 // Definición de herramientas (solo lectura).
@@ -46,6 +57,7 @@ const TOOLS = [
   { name: "leadtion", description: "Ingreso Leadtion detallado del mes actual: cuentas activas, licencias, servicios, API vendida y neto.", input_schema: { type: "object", properties: {} } },
   { name: "costo_herramienta", description: "Costo de una herramienta o suscripción por nombre (ej. 'ClickUp', 'WhatsApp API', 'Gather'). Si quieres el costo de un mes pasado, pasa 'mes'.", input_schema: { type: "object", properties: { nombre: { type: "string", description: "Nombre o parte del nombre de la herramienta" }, mes: { type: "string", description: "Mes YYYY-MM, opcional: costo congelado de ese mes" } }, required: ["nombre"] } },
   { name: "renovaciones", description: "Dominios y hosting que renuevan en los próximos 30 días o ya vencieron.", input_schema: { type: "object", properties: {} } },
+  { name: "consultar_datos", description: "Ejecuta un SELECT de SOLO LECTURA sobre la base de datos para responder cualquier pregunta que las herramientas curadas no cubran (buscar clientes, correos, estados, listas, conteos, pagos a afiliados, dominios por proveedor, contratos, etc.). Usa el esquema del system prompt.", input_schema: { type: "object", properties: { sql: { type: "string", description: "Consulta SELECT/WITH de Postgres, una sola instrucción, sobre tablas del esquema public." } }, required: ["sql"] } },
 ];
 
 async function ejecutarHerramienta(name: string, input: Record<string, unknown>): Promise<Respuesta> {
@@ -57,6 +69,10 @@ async function ejecutarHerramienta(name: string, input: Record<string, unknown>)
     case "leadtion": return consultaLeadtion();
     case "costo_herramienta": return consultaHerramienta((input.nombre as string) || "", input.mes as string | undefined);
     case "renovaciones": return consultaRenovaciones();
+    case "consultar_datos": {
+      const r = await consultarSQL((input.sql as string) || "");
+      return { texto: r.texto };
+    }
     default: return { texto: `Herramienta desconocida: ${name}` };
   }
 }
@@ -87,9 +103,10 @@ export async function responderConIA(mensaje: string): Promise<RespuestaIA> {
 
   const messages: { role: string; content: unknown }[] = [{ role: "user", content: mensaje }];
   const enlaces = new Map<string, string>(); // enlace → label (dedup)
+  const sys = await sistema();
 
   try {
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 6; i++) {
       const resp = await fetch(ENDPOINT, {
         method: "POST",
         headers: {
@@ -97,7 +114,7 @@ export async function responderConIA(mensaje: string): Promise<RespuestaIA> {
           "x-api-key": apiKey,
           "anthropic-version": "2023-06-01",
         },
-        body: JSON.stringify({ model: MODEL, max_tokens: 1024, system: sistema(), tools: TOOLS, messages }),
+        body: JSON.stringify({ model: MODEL, max_tokens: 1024, system: sys, tools: TOOLS, messages }),
       });
 
       if (!resp.ok) {
