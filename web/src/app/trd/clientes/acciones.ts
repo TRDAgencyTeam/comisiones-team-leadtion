@@ -608,7 +608,7 @@ export async function cambiarEstadoFactura(formData: FormData) {
   // Al volver a un estado NO pagado se borra la fecha de pago (ya no está pagada).
   // "Hoy" = día de Colombia (la base está en UTC: de noche ya sería mañana).
   const leida = String(formData.get("fecha") ?? formData.get("fechaPago") ?? "");
-  const fecha = /^d{4}-d{2}-d{2}$/.test(leida) ? leida : null;
+  const fecha = /^\d{4}-\d{2}-\d{2}$/.test(leida) ? leida : null;
   const hoy = hoyISO();
   await consulta(
     `update public.factura_mensual
