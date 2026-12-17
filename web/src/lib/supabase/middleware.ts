@@ -58,6 +58,12 @@ export async function updateSession(request: NextRequest) {
     // El webhook de Stripe es PÚBLICO (Stripe no tiene sesión), pero NO queda abierto:
     // la propia ruta valida la firma con STRIPE_WEBHOOK_SECRET sobre el cuerpo crudo.
     request.nextUrl.pathname.startsWith("/api/stripe/webhook") ||
+    // El webhook del bot de Telegram es PÚBLICO (Telegram no tiene sesión), pero NO
+    // queda abierto: la ruta valida el secreto (X-Telegram-Bot-Api-Secret-Token) y
+    // una lista blanca de chat_id.
+    request.nextUrl.pathname.startsWith("/api/telegram/webhook") ||
+    // Registro de un solo uso del webhook del bot: gateado por ?secret=.
+    request.nextUrl.pathname.startsWith("/api/telegram/registrar") ||
     // El portal de firma del cliente es PÚBLICO: el cliente abre su contrato por un
     // token único (sin cuenta) para firmarlo.
     request.nextUrl.pathname.startsWith("/firmar");
