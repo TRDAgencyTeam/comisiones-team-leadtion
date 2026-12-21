@@ -40,14 +40,18 @@ export async function configDunning(): Promise<ConfigDunning> {
   };
 }
 
+/** Horas mínimas entre el fallo y el primer aviso (Stripe suele cobrar en un reintento). */
+export const HORAS_GRACIA = 24;
+
 /**
- * Dispara el aviso de un cobro fallido. `motivo` = "fallo" (evento de Stripe, nuevo
- * intento) o "recordatorio" (reenvío manual). El nivel del mensaje = nº de intento
- * (tope 3). Devuelve qué se envió.
+ * Envía el aviso de un cobro fallido. SOLO se llama cuando Mauro lo APRUEBA desde el
+ * panel de Cobros (el webhook ya no envía nada por su cuenta). Nunca envía si el cobro
+ * no está ligado a un cliente de Facturación, ni el primer aviso antes de HORAS_GRACIA.
+ * El nivel del mensaje = nº del correo que se envía (tope 3). Devuelve qué se envió.
  */
 export async function dispararDunning(
   pagoFallidoId: number,
-  motivo: "fallo" | "recordatorio",
+  motivo: "aprobado",
 ): Promise<{ email: boolean; whatsapp: boolean; motivo: string }> {
   const cfg = await configDunning();
   if (!cfg.activo) return { email: false, whatsapp: false, motivo: "dunning desactivado" };
@@ -56,7 +60,7 @@ export async function dispararDunning(
   // Solo si Stripe no lo trajo se recurre a los datos de la plataforma como último respaldo.
   const rows = await consulta(
     `select pf.id, pf.concepto, pf.monto::float monto, pf.moneda, pf.intentos, pf.recordatorios,
-            pf.hosted_url, pf.estado, pf.marca, pf.motivo_texto,
+            pf.hosted_url, pf.estado, pf.marca, pf.motivo_texto, pf.cliente_id, pf.primer_fallo,
             coalesce(pf.cliente_nombre, c.nombre) nombre,
             coalesce(pf.email, c.email) email,
             coalesce(pf.telefono, c.whatsapp) whatsapp,
@@ -69,13 +73,23 @@ export async function dispararDunning(
   const p = rows[0] as Record<string, unknown> | undefined;
   if (!p || String(p.estado) !== "activo") return { email: false, whatsapp: false, motivo: "no activo" };
 
+  // Reglas de seguridad: nunca adivinar la marca, y dar margen a que Stripe reintente.
+  if (p.cliente_id == null || (p.marca !== "trd" && p.marca !== "leadtion")) {
+    return { email: false, whatsapp: false, motivo: "sin cliente de Facturación: asígnalo antes de enviar" };
+  }
+  const recordatorios = Number(p.recordatorios ?? 0);
+  const horas = (Date.now() - new Date(String(p.primer_fallo ?? Date.now())).getTime()) / 3_600_000;
+  if (recordatorios === 0 && horas < HORAS_GRACIA) {
+    return { email: false, whatsapp: false, motivo: `espera ${HORAS_GRACIA} h desde el fallo (Stripe puede cobrarlo solo)` };
+  }
+
   const nombre = String(p.nombre ?? "cliente");
   const email = (p.email as string | null) ?? null;
   const whatsapp = (p.whatsapp as string | null) ?? null;
   const intentos = Number(p.intentos ?? 1);
-  const recordatorios = Number(p.recordatorios ?? 0);
-  const marca: MarcaCobro = (p.marca as MarcaCobro) === "trd" ? "trd" : "leadtion";
-  const nivel = (Math.min(Math.max(intentos, 1), 3)) as 1 | 2 | 3;
+  const marca: MarcaCobro = p.marca === "trd" ? "trd" : "leadtion";
+  // Nivel = nº del correo que se va a enviar (1º, 2º, 3º/último).
+  const nivel = (Math.min(recordatorios + 1, 3)) as 1 | 2 | 3;
   const conSoporte = Number(p.soporte_valor ?? 0) > 0;
 
   let enviadoEmail = false;
@@ -103,7 +117,7 @@ export async function dispararDunning(
 
   // 2) WhatsApp vía webhook de GHL (a partir del intento configurado, por defecto el 3º).
   const ghl = process.env.GHL_DUNNING_WEBHOOK_URL;
-  if (ghl && whatsapp && intentos >= cfg.whatsappDesdeIntento) {
+  if (ghl && whatsapp && nivel >= cfg.whatsappDesdeIntento) {
     try {
       const res = await fetch(ghl, {
         method: "POST",

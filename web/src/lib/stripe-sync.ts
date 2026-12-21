@@ -104,41 +104,68 @@ async function motivoRechazo(inv: Stripe.Invoice): Promise<{ codigo: string | nu
   }
 }
 
-// Señales en la descripción del cobro para decidir la marca cuando no hay cliente emparejado.
-const DESC_TRD = /marketing|pauta|campañ|campan|publicidad|\bads\b|anuncio|agencia|grabaci|contenido|edici[oó]n de video/i;
-const DESC_LEADTION = /leadtion|\bcrm\b|licencia|membres|soporte|reactivaci|agente ia|whats.?app api/i;
+/** Todas las líneas del invoice (no solo la primera), para el concepto de respaldo. */
+function lineasInvoice(inv: Stripe.Invoice): string {
+  const ls = (inv.lines?.data ?? []).map((l) => (l.description ?? "").trim()).filter(Boolean);
+  return ls.length ? ls.join(" + ") : descripcionInvoice(inv);
+}
 
-/** Marca y tipo de soporte del cobro: 1) cliente emparejado; 2) palabras de la descripción; 3) monto; 4) Leadtion por defecto. */
-async function marcaDe(
+// Servicios de agencia (TRD) en el nombre de la factura de la plataforma.
+const SERV_AGENCIA = /marketing|meta ads|\bads\b|pauta|campañ|campan|publicidad|anuncio|social media|grabaci|contenido|edici[oó]n/i;
+
+/**
+ * Clasifica un cobro de Stripe SEGÚN FACTURACIÓN (nunca adivina):
+ *  - Sin cliente emparejado → marca null / categoría "revisar": NO se avisa al cliente.
+ *  - Con cliente → TRD si el cliente es agencia O su factura del mes es de marketing;
+ *    si no, Leadtion. Si tiene ambas cosas, gana agencia.
+ *  - Concepto = nombre del servicio en su factura del mes (la más cercana al monto);
+ *    si no hay factura, todas las líneas del invoice de Stripe.
+ */
+export async function clasificarCobro(
   clienteId: number | null,
+  mes: string,            // YYYY-MM del invoice
   monto: number,
-  desc: string,
-  cfg: { leadtionMontos: string },
-): Promise<{ categoria: "leadtion" | "agencia"; marca: "leadtion" | "trd"; conSoporte: boolean }> {
-  if (clienteId) {
-    const r = await consulta(
-      `select coalesce(es_agencia,false) es_agencia, coalesce(soporte_valor,0)::float soporte
-         from public.clientes where id = $1`,
-      [clienteId],
-    );
-    const c = r[0] as Record<string, unknown> | undefined;
-    const esAgencia = Boolean(c?.es_agencia);
-    return {
-      categoria: esAgencia ? "agencia" : "leadtion",
-      marca: esAgencia ? "trd" : "leadtion",
-      conSoporte: Number(c?.soporte ?? 0) > 0,
-    };
-  }
-  // Sin cliente: 2) por la descripción del cobro (más fiable que el monto).
-  const d = desc || "";
-  const esLeadtionDesc = DESC_LEADTION.test(d);
-  if (esLeadtionDesc) return { categoria: "leadtion", marca: "leadtion", conSoporte: false };
-  if (DESC_TRD.test(d)) return { categoria: "agencia", marca: "trd", conSoporte: false };
-  // 3) por monto (montos típicos de membresía/soporte Leadtion).
-  const montosLt = cfg.leadtionMontos.split(",").map((s) => Number(s.trim())).filter((n) => n > 0);
-  if (montosLt.some((m) => Math.abs(m - monto) <= 1)) return { categoria: "leadtion", marca: "leadtion", conSoporte: false };
-  // 4) por defecto Leadtion (marca dominante del negocio); Mauro puede recategorizar.
-  return { categoria: "leadtion", marca: "leadtion", conSoporte: false };
+  conceptoStripe: string,
+): Promise<{ categoria: "leadtion" | "agencia" | "revisar"; marca: "leadtion" | "trd" | null; concepto: string }> {
+  if (!clienteId) return { categoria: "revisar", marca: null, concepto: conceptoStripe };
+  const [cli, fac] = await Promise.all([
+    consulta(`select coalesce(es_agencia,false) es_agencia from public.clientes where id = $1`, [clienteId]),
+    consulta(
+      `select servicios, coalesce(facturado,0)::float facturado
+         from public.factura_mensual
+        where cliente_id = $1 and to_char(mes,'YYYY-MM') = $2 and estado <> 'anulado'
+          and coalesce(servicios,'') <> ''
+        order by abs(coalesce(facturado,0) - $3), id desc limit 1`,
+      [clienteId, mes, monto],
+    ),
+  ]);
+  const esAgencia = Boolean((cli[0] as Record<string, unknown> | undefined)?.es_agencia);
+  const servicios = String((fac[0] as Record<string, unknown> | undefined)?.servicios ?? "").trim();
+  const trd = esAgencia || (servicios !== "" && SERV_AGENCIA.test(servicios));
+  return {
+    categoria: trd ? "agencia" : "leadtion",
+    marca: trd ? "trd" : "leadtion",
+    concepto: servicios || conceptoStripe,
+  };
+}
+
+/** Recalcula marca/concepto de un cobro fallido ya guardado (p. ej. tras asignarle el cliente a mano). */
+export async function reclasificarPagoFallido(id: number): Promise<void> {
+  const r = await consulta(
+    `select cliente_id, coalesce(monto,0)::float monto, coalesce(descripcion, concepto, '') descripcion,
+            to_char(coalesce(primer_fallo, now()),'YYYY-MM') mes
+       from public.pago_fallido where id = $1`,
+    [id],
+  );
+  const p = r[0] as Record<string, unknown> | undefined;
+  if (!p) return;
+  const k = await clasificarCobro(
+    p.cliente_id != null ? Number(p.cliente_id) : null, String(p.mes), Number(p.monto), String(p.descripcion),
+  );
+  await consulta(
+    `update public.pago_fallido set marca = $2, categoria = $3, concepto = $4, actualizado_en = now() where id = $1`,
+    [id, k.marca, k.categoria, k.concepto],
+  );
 }
 
 /**
@@ -274,8 +301,9 @@ export async function onInvoiceFallida(inv: Stripe.Invoice): Promise<number | nu
   const subId = subIdDe(inv);
   const moneda = (inv.currency ?? "usd").toLowerCase();
   const hosted = inv.hosted_invoice_url ?? null;
-  const concepto = desc || "Suscripción";
-  const { categoria, marca } = await marcaDe(clienteId, monto, desc, cfg);
+  const lineas = lineasInvoice(inv) || "Suscripción";
+  const mesInvoice = new Date((inv.created ?? Math.floor(Date.now() / 1000)) * 1000).toISOString().slice(0, 7);
+  const { categoria, marca, concepto } = await clasificarCobro(clienteId, mesInvoice, monto, lineas);
   const motivo = await motivoRechazo(inv);
 
   // El contacto (correo/teléfono/nombre) se guarda DIRECTO de Stripe: es la fuente de
@@ -294,13 +322,17 @@ export async function onInvoiceFallida(inv: Stripe.Invoice): Promise<number | nu
            cliente_nombre = coalesce(excluded.cliente_nombre, public.pago_fallido.cliente_nombre),
            hosted_url = coalesce(excluded.hosted_url, public.pago_fallido.hosted_url),
            cliente_id = coalesce(public.pago_fallido.cliente_id, excluded.cliente_id),
-           categoria = excluded.categoria, marca = excluded.marca, descripcion = excluded.descripcion,
+           -- Si este reintento no logró emparejar cliente, conserva la clasificación previa.
+           categoria = case when excluded.cliente_id is not null or public.pago_fallido.cliente_id is null then excluded.categoria else public.pago_fallido.categoria end,
+           marca     = case when excluded.cliente_id is not null or public.pago_fallido.cliente_id is null then excluded.marca     else public.pago_fallido.marca end,
+           concepto  = case when excluded.cliente_id is not null or public.pago_fallido.cliente_id is null then excluded.concepto  else public.pago_fallido.concepto end,
+           descripcion = excluded.descripcion,
            motivo_codigo = coalesce(excluded.motivo_codigo, public.pago_fallido.motivo_codigo),
            motivo_texto  = coalesce(excluded.motivo_texto,  public.pago_fallido.motivo_texto),
            actualizado_en = now()
      returning id`,
     [clienteId, clienteNombre ?? nombre, email, telefono, invId, subId, concepto, monto, moneda,
-     hosted, categoria, marca, desc || null, motivo.codigo, motivo.texto],
+     hosted, categoria, marca, lineas, motivo.codigo, motivo.texto],
   );
   return r.length ? Number(r[0]!.id) : null;
 }

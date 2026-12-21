@@ -1919,6 +1919,13 @@ input[type="month"]::-webkit-calendar-picker-indicator { cursor: pointer; }
 .cfb-marca { display: inline-block; font-size: 0.72rem; font-weight: 700; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
 .cfb-marca.leadtion { color: #6d5ac0; background: color-mix(in srgb, #6d5ac0 14%, transparent); }
 .cfb-marca.trd { color: var(--text); background: color-mix(in srgb, var(--text) 10%, transparent); }
+.cfb-marca.revisar { color: #b45309; background: color-mix(in srgb, #b45309 14%, transparent); }
+.cfb-preview { margin-top: 6px; }
+.cfb-preview summary { cursor: pointer; font-size: 0.8rem; font-weight: 600; color: var(--muted, #8a93a3); }
+.cfb-preview iframe { width: 600px; max-width: 70vw; height: 520px; border: 1px solid color-mix(in srgb, var(--text) 15%, transparent); border-radius: 10px; background: #fff; margin-top: 6px; }
+.cfb-asignar { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+.cfb-asignar select { max-width: 200px; }
+.cfb-espera { font-size: 0.75rem; color: #b45309; font-weight: 600; }
 .cfb-motivo { font-size: 0.8rem; color: var(--muted); max-width: 220px; }
 .cfb-intentos { display: inline-block; min-width: 26px; text-align: center; font-weight: 800; font-variant-numeric: tabular-nums; padding: 2px 8px; border-radius: 8px; background: var(--pending-soft); color: var(--pending); }
 .cfb-intentos.alto { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }

@@ -4,7 +4,6 @@ import {
   registrarEvento, marcarEventoProcesado,
   onInvoicePagada, onInvoiceFallida, onSuscripcionCambio,
 } from "@/lib/stripe-sync";
-import { dispararDunning } from "@/lib/dunning";
 
 /**
  * Webhook de Stripe (público pero FIRMADO). Ruta pública en el middleware, pero aquí se
@@ -40,11 +39,10 @@ export async function POST(req: Request) {
       case "invoice.payment_succeeded":
         await onInvoicePagada(ev.data.object as Stripe.Invoice);
         break;
-      case "invoice.payment_failed": {
-        const id = await onInvoiceFallida(ev.data.object as Stripe.Invoice);
-        if (id) await dispararDunning(id, "fallo");
+      case "invoice.payment_failed":
+        // Solo REGISTRA el cobro fallido. Ningún correo sale solo: se aprueba en Cobros.
+        await onInvoiceFallida(ev.data.object as Stripe.Invoice);
         break;
-      }
       case "customer.subscription.updated":
       case "customer.subscription.deleted":
         await onSuscripcionCambio(ev.data.object as Stripe.Subscription);

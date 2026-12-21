@@ -27,12 +27,16 @@ async function asegurarTabla(): Promise<void> {
 }
 
 /** Crea un aviso de conciliación de Stripe (visible en la campanita unos días). */
-export async function crearAvisoConciliacion(titulo: string, detalle: string): Promise<void> {
+export async function crearAvisoConciliacion(
+  titulo: string,
+  detalle: string,
+  href = "/trd/clientes/facturacion",
+): Promise<void> {
   await asegurarTabla();
   await consulta(
     `insert into public.aviso_sistema (tipo, titulo, detalle, href, nivel)
-     values ('conciliacion', $1, $2, '/trd/clientes/facturacion', 'alerta')`,
-    [titulo, detalle],
+     values ('conciliacion', $1, $2, $3, 'alerta')`,
+    [titulo, detalle, href],
   );
 }
 

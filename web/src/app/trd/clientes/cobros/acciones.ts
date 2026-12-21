@@ -5,6 +5,7 @@ import { consulta } from "@/lib/db";
 import { soloAdmin } from "@/lib/sesion";
 import { flash } from "@/lib/flash";
 import { dispararDunning } from "@/lib/dunning";
+import { reclasificarPagoFallido } from "@/lib/stripe-sync";
 import { enviarEmail, emailConfigurado, plantillaCobroFallido, plantillaRevisionPagos } from "@/lib/email";
 
 const revalidar = () => {
@@ -13,16 +14,34 @@ const revalidar = () => {
   revalidatePath("/trd/clientes");
 };
 
-/** Reenvía ahora el aviso de un cobro fallido (correo + WhatsApp según la cadencia). */
+/** APRUEBA y envía el aviso de un cobro fallido (tras revisar la vista previa). */
 export async function reenviarCobro(formData: FormData) {
   await soloAdmin();
   const id = Number(formData.get("id"));
   if (!Number.isFinite(id)) return;
-  const res = await dispararDunning(id, "recordatorio");
+  const res = await dispararDunning(id, "aprobado");
   const partes: string[] = [];
   if (res.email) partes.push("correo");
   if (res.whatsapp) partes.push("WhatsApp");
-  await flash(partes.length ? `Aviso enviado (${partes.join(" + ")})` : "No se pudo enviar (revisa correo/WhatsApp del cliente)");
+  await flash(partes.length ? `Aviso enviado (${partes.join(" + ")})` : `No se envió: ${res.motivo}`);
+  revalidar();
+}
+
+/** Liga a mano un cobro fallido con su cliente de Facturación y recalcula marca/concepto. */
+export async function asignarClienteCobro(formData: FormData) {
+  await soloAdmin();
+  const id = Number(formData.get("id"));
+  const clienteId = Number(formData.get("clienteId"));
+  if (!Number.isFinite(id) || !Number.isFinite(clienteId) || clienteId <= 0) return;
+  await consulta(`update public.pago_fallido set cliente_id = $2, actualizado_en = now() where id = $1`, [id, clienteId]);
+  await reclasificarPagoFallido(id);
+  // Guarda el correo de Stripe en la ficha si estaba vacía (mejora el emparejado futuro).
+  await consulta(
+    `update public.clientes c set email = coalesce(c.email, pf.email)
+       from public.pago_fallido pf where pf.id = $1 and c.id = $2`,
+    [id, clienteId],
+  );
+  await flash("Cliente asignado");
   revalidar();
 }
 
@@ -91,7 +110,7 @@ export async function enviarRevisionFila(formData: FormData) {
   if (!emailConfigurado()) { await flash("Correo no configurado"); return; }
 
   const rows = await consulta(
-    `select pf.id, pf.concepto, pf.monto::float monto, pf.moneda, pf.hosted_url, pf.marca, pf.motivo_texto,
+    `select pf.id, pf.cliente_id, pf.concepto, pf.monto::float monto, pf.moneda, pf.hosted_url, pf.marca, pf.motivo_texto,
             coalesce(pf.cliente_nombre, c.nombre) nombre, coalesce(pf.email, c.email) email
        from public.pago_fallido pf left join public.clientes c on c.id = pf.cliente_id
       where pf.id = $1 and pf.estado = 'activo'`,
@@ -99,6 +118,9 @@ export async function enviarRevisionFila(formData: FormData) {
   );
   const p = rows[0] as Record<string, unknown> | undefined;
   if (!p || !p.email) { await flash("Sin correo para enviar"); return; }
+  if (p.cliente_id == null || (p.marca !== "trd" && p.marca !== "leadtion")) {
+    await flash("No se envió: asigna primero el cliente de Facturación"); return;
+  }
 
   const desdeMes = (String(p.motivo_texto ?? "").match(/desde\s+(.+)$/i)?.[1] ?? "").trim() || "los últimos meses";
   const { subject, html } = plantillaRevisionPagos({

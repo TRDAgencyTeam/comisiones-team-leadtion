@@ -1,7 +1,10 @@
 import { soloAdmin } from "@/lib/sesion";
 import { vistaCobrosFallidos, type CobroFallido } from "@/lib/cobros-fallidos";
 import { InfoTip } from "@/components/InfoTip";
-import { reenviarCobro, cerrarCobro, reactivarCobro, guardarConfigDunning, enviarEjemplosCobro, enviarAvisoRevision, enviarRevisionFila } from "./acciones";
+import { consulta } from "@/lib/db";
+import { HORAS_GRACIA } from "@/lib/dunning";
+import { plantillaCobroFallido } from "@/lib/email";
+import { reenviarCobro, cerrarCobro, reactivarCobro, guardarConfigDunning, enviarEjemplosCobro, enviarAvisoRevision, enviarRevisionFila, asignarClienteCobro } from "./acciones";
 
 export const metadata = { title: "Cobros fallidos" };
 export const dynamic = "force-dynamic";
@@ -21,21 +24,56 @@ const fRel = (iso: string | null) => {
   return `hace ${dias} d`;
 };
 
-function MarcaBadge({ marca }: { marca: string | null }) {
+function MarcaBadge({ marca, clienteId }: { marca: string | null; clienteId?: number | null }) {
+  if (clienteId === null || (marca !== "trd" && marca !== "leadtion")) {
+    return <span className="cfb-marca revisar">Sin cliente · revisar</span>;
+  }
   const trd = marca === "trd";
   return <span className={`cfb-marca ${trd ? "trd" : "leadtion"}`}>{trd ? "TRD Agency" : "Leadtion"}</span>;
 }
 
-function FilaActiva({ c }: { c: CobroFallido }) {
+type ClienteOpt = { id: number; nombre: string };
+
+function FilaActiva({ c, clientes }: { c: CobroFallido; clientes: ClienteOpt[] }) {
   const urgente = c.intentos >= 3;
+  const ligado = c.clienteId != null && (c.marca === "trd" || c.marca === "leadtion");
+  const horas = c.primerFallo ? (Date.now() - new Date(c.primerFallo).getTime()) / 3_600_000 : 999;
+  const enEspera = c.recordatorios === 0 && horas < HORAS_GRACIA;
+  const nivel = Math.min(c.recordatorios + 1, 3) as 1 | 2 | 3;
+  const previa = ligado
+    ? plantillaCobroFallido({
+        nombre: c.clienteNombre, marca: c.marca === "trd" ? "trd" : "leadtion", nivel,
+        concepto: c.concepto ?? "", monto: c.monto, moneda: c.moneda,
+        hostedUrl: c.hostedUrl, motivoTexto: c.motivoTexto,
+      })
+    : null;
   return (
     <tr className={urgente ? "cfb-urgente" : ""}>
       <td className="nom">
         {c.clienteNombre}
         <small>{c.email ?? "sin correo"}{c.whatsapp ? ` · ${c.whatsapp}` : ""}</small>
+        {!ligado && (
+          <form action={asignarClienteCobro} className="cfb-asignar">
+            <input type="hidden" name="id" value={c.id} />
+            <select name="clienteId" defaultValue="" required>
+              <option value="" disabled>Asignar cliente…</option>
+              {clientes.map((k) => <option key={k.id} value={k.id}>{k.nombre}</option>)}
+            </select>
+            <button type="submit" className="cf-btn cf-btn-ghost">Asignar</button>
+          </form>
+        )}
       </td>
-      <td><MarcaBadge marca={c.marca} /></td>
-      <td className="srv">{c.concepto ?? "—"}</td>
+      <td><MarcaBadge marca={c.marca} clienteId={c.clienteId} /></td>
+      <td className="srv">
+        {c.concepto ?? "—"}
+        {previa && (
+          <details className="cfb-preview">
+            <summary>Ver correo ({nivel === 1 ? "1er" : nivel === 2 ? "2º" : "último"} aviso)</summary>
+            <div style={{ fontSize: "0.8rem", margin: "4px 0" }}><b>Asunto:</b> {previa.subject}</div>
+            <iframe srcDoc={previa.html} title={`Vista previa ${c.clienteNombre}`} sandbox="" />
+          </details>
+        )}
+      </td>
       <td className="r">{money(c.monto, c.moneda)}</td>
       <td className="cfb-motivo">{c.motivoTexto ?? "—"}</td>
       <td className="r"><span className={`cfb-intentos${urgente ? " alto" : ""}`}>{c.intentos}</span></td>
@@ -49,8 +87,11 @@ function FilaActiva({ c }: { c: CobroFallido }) {
       <td>
         <span className="acc cfb-acc">
           {c.hostedUrl && <a href={c.hostedUrl} target="_blank" rel="noopener noreferrer" className="cf-btn cf-btn-ghost">Enlace de pago ↗</a>}
-          <form action={reenviarCobro}><input type="hidden" name="id" value={c.id} /><button type="submit" className="cf-btn cf-btn-ghost">Reenviar aviso</button></form>
-          <form action={enviarRevisionFila}><input type="hidden" name="id" value={c.id} /><button type="submit" className="cf-btn cf-btn-ghost">Aviso de revisión</button></form>
+          {ligado && !enEspera && (
+            <form action={reenviarCobro}><input type="hidden" name="id" value={c.id} /><button type="submit" className="cf-btn">Aprobar y enviar</button></form>
+          )}
+          {ligado && enEspera && <span className="cfb-espera">Esperando {HORAS_GRACIA} h (Stripe reintenta)</span>}
+          {ligado && <form action={enviarRevisionFila}><input type="hidden" name="id" value={c.id} /><button type="submit" className="cf-btn cf-btn-ghost">Aviso de revisión</button></form>}
           <form action={cerrarCobro}><input type="hidden" name="id" value={c.id} /><input type="hidden" name="estado" value="recuperado" /><button type="submit" className="cf-btn cf-btn-ghost ok">Ya pagó</button></form>
           <form action={cerrarCobro}><input type="hidden" name="id" value={c.id} /><input type="hidden" name="estado" value="cancelado" /><button type="submit" className="cf-btn cf-btn-ghost danger">Detener</button></form>
         </span>
@@ -61,7 +102,11 @@ function FilaActiva({ c }: { c: CobroFallido }) {
 
 export default async function CobrosFallidosPage() {
   await soloAdmin();
-  const { activos, resueltos, config, stripeConfigurado } = await vistaCobrosFallidos();
+  const [{ activos, resueltos, config, stripeConfigurado }, clientesR] = await Promise.all([
+    vistaCobrosFallidos(),
+    consulta(`select id, nombre from public.clientes order by nombre`),
+  ]);
+  const clientes: ClienteOpt[] = (clientesR as Record<string, unknown>[]).map((k) => ({ id: Number(k.id), nombre: String(k.nombre) }));
   const totalActivo = activos.reduce((s, c) => s + c.monto, 0);
   const enRiesgo = activos.filter((c) => c.intentos >= 3).length;
 
@@ -71,7 +116,7 @@ export default async function CobrosFallidosPage() {
         <div>
           <div className="cf-eyebrow">Módulo madre · Stripe</div>
           <h1 className="cf-title">Cobros fallidos
-            <InfoTip titulo="Cobros fallidos">Cuando Stripe no logra cobrar una suscripción (tarjeta sin fondos, vencida…), el cliente recibe un correo amable con un enlace seguro de Stripe para actualizar su tarjeta. Al 3er intento también se le escribe por WhatsApp. Las recargas de GHL se ignoran. Nosotros nunca guardamos datos de tarjeta.</InfoTip>
+            <InfoTip titulo="Cobros fallidos">Stripe avisa cuando no logra cobrar. Nada se envía solo: revisa la vista previa (marca, servicio y monto salen de Facturación) y pulsa Aprobar y enviar. El primer aviso se habilita 24 h después del fallo. Si el cobro no se liga a un cliente, asígnalo primero. Las recargas de GHL se ignoran.</InfoTip>
           </h1>
         </div>
         <form action={enviarEjemplosCobro}>
@@ -94,7 +139,7 @@ export default async function CobrosFallidosPage() {
             <tr><th>Cliente</th><th>Marca</th><th>Concepto</th><th className="r">Monto</th><th>Motivo del rechazo</th><th className="r">Intentos</th><th>Avisos</th><th></th></tr>
           </thead>
           <tbody>
-            {activos.map((c) => <FilaActiva key={c.id} c={c} />)}
+            {activos.map((c) => <FilaActiva key={c.id} c={c} clientes={clientes} />)}
             {activos.length === 0 && <tr><td colSpan={8} className="cf-empty" style={{ padding: 24 }}>Ningún cobro fallido pendiente. 🎉</td></tr>}
           </tbody>
         </table>
@@ -110,7 +155,7 @@ export default async function CobrosFallidosPage() {
                 {resueltos.map((c) => (
                   <tr key={c.id}>
                     <td className="nom">{c.clienteNombre}</td>
-                    <td><MarcaBadge marca={c.marca} /></td>
+                    <td><MarcaBadge marca={c.marca} clienteId={c.clienteId} /></td>
                     <td className="srv">{c.concepto ?? "—"}</td>
                     <td className="r">{money(c.monto, c.moneda)}</td>
                     <td><span className={`cfb-estado ${c.estado}`}>{c.estado === "recuperado" ? "Pagado" : "Detenido"}</span></td>
@@ -142,11 +187,11 @@ export default async function CobrosFallidosPage() {
       </details>
 
       <details className="cfb-config">
-        <summary>Ajustes de avisos y reglas <InfoTip titulo="Cadencia">La cadencia real la marca Stripe: reintenta el cobro solo (~cada 2 días) y cada reintento manda un aviso. Aquí defines cuántos correos como máximo, en qué intento empieza el WhatsApp y cómo se distinguen las recargas de los cobros reales.</InfoTip></summary>
+        <summary>Ajustes de avisos y reglas <InfoTip titulo="Cadencia">Ningún aviso sale automáticamente: cada uno se aprueba en esta tabla. Aquí defines cuántos correos como máximo, desde qué aviso se escribe también por WhatsApp y cómo se distinguen las recargas.</InfoTip></summary>
         <form action={guardarConfigDunning} className="cfb-config-form">
           <label className="cfb-switch">
             <input type="checkbox" name="activo" value="1" defaultChecked={config.activo} />
-            <span>Avisos automáticos activos</span>
+            <span>Envío de avisos habilitado (siempre con tu aprobación)</span>
           </label>
           <div className="cfb-field">
             <label>Máximo de correos</label>

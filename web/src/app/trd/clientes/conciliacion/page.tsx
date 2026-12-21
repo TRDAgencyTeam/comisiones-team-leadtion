@@ -2,7 +2,7 @@ import Link from "next/link";
 import { soloAdmin } from "@/lib/sesion";
 import { vistaConciliacionLeadtion, type FilaLeadtion, type TipoLeadtion, type SubSinVincular } from "@/lib/conciliacion";
 import { InfoTip } from "@/components/InfoTip";
-import { vincularStripeAuto, vincularManual, vincularClienteExistente, ignorarSub } from "./acciones";
+import { vincularManual, vincularClienteExistente, ignorarSub } from "./acciones";
 
 export const metadata = { title: "Conciliación Stripe" };
 export const dynamic = "force-dynamic";
@@ -74,9 +74,6 @@ export default async function ConciliacionPage() {
         <div style={{ display: "flex", gap: 8 }}>
           <Link href="/trd/clientes/conciliacion/consolidado" className="cf-btn cf-btn-ghost">Consolidado real (todos)</Link>
           <Link href="/trd/clientes/conciliacion/historial" className="cf-btn cf-btn-ghost">Historial real (Stripe)</Link>
-          <form action={vincularStripeAuto}>
-            <button type="submit" className="cf-btn">Vincular con Stripe automáticamente</button>
-          </form>
         </div>
       </div>
 
@@ -165,7 +162,7 @@ export default async function ConciliacionPage() {
           </div>
 
           <p className="cf-nota">
-            <b>"⚠ Sin suscripción activa"</b> = cliente Leadtion que no tiene ninguna suscripción activa en Stripe (ni membresía ni licencia). <b>"Programada"</b> = la membresía ya existe pero empieza en una fecha futura. La <b>recarga de API</b> ($10–$12) nunca se suma a la membresía: se concilia aparte en "Cuentas revendidas". Los montos están en USD (lado USA/LLC); Colombia va por Bancolombia.
+            La <b>vinculación es automática</b>: cada día (6 a.m.) la plataforma enlaza sola los clientes USD con su cuenta de Stripe y rellena correos, con alta certeza. Aquí solo quedan por resolver a mano los casos dudosos (usa los desplegables). <b>"⚠ Sin suscripción activa"</b> = cliente Leadtion que no tiene ninguna suscripción activa en Stripe (ni membresía ni licencia). <b>"Programada"</b> = la membresía ya existe pero empieza en una fecha futura. La <b>recarga de API</b> ($10–$12) nunca se suma a la membresía: se concilia aparte en "Cuentas revendidas". Los montos están en USD (lado USA/LLC); Colombia va por Bancolombia.
           </p>
         </>
       )}

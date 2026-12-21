@@ -85,6 +85,14 @@ export async function emparejarCliente(datos: {
     encontrado = tomar(r);
   }
 
+  // 4) por nombre normalizado (sin sufijos "PA", "LLC", "Real Estate"…), solo si el
+  //    match es ÚNICO. Ej.: Stripe "Andrea Hidalgo PA" ↔ plataforma "Andrea Hidalgo".
+  if (!encontrado && nombre) {
+    const todos = await consulta(`select id, nombre from public.clientes`);
+    const hit = mejorCliente(nombre, (todos as Record<string, unknown>[]).map((c) => ({ id: Number(c.id), nombre: String(c.nombre) })));
+    if (hit) encontrado = { clienteId: hit.id, clienteNombre: hit.nombre };
+  }
+
   // Guarda el enlace descubierto para la próxima vez (no pisa datos existentes).
   if (encontrado && (customerId || email)) {
     await consulta(
