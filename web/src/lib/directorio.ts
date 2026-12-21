@@ -2,6 +2,7 @@ import "server-only";
 import { consulta } from "@/lib/db";
 import { historialComisionesCliente } from "@/lib/afiliados";
 import { datosCustomer, stripeConfigurado } from "@/lib/stripe";
+import { asegurarColumnasVinculacion } from "@/lib/stripe-vinculacion";
 
 /**
  * Módulo madre "Clientes" (directorio 360): lista de TODOS los clientes y una
@@ -31,6 +32,7 @@ export interface ClienteDir {
   estado: EstadoCli;
   usd: boolean;
   tieneStripe: boolean;
+  noStripe: boolean;
   servicios: string | null;
   ultimoPago: string | null;
   cobro: CobroEstado;
@@ -46,6 +48,7 @@ export interface ResumenDir {
 
 /** Lista todos los clientes con un resumen de su estado (DB pura, sin llamar a Stripe). */
 export async function listarDirectorio(q = ""): Promise<ClienteDir[]> {
+  await asegurarColumnasVinculacion();
   const params: unknown[] = [];
   let where = "";
   if (q.trim()) {
@@ -55,6 +58,7 @@ export async function listarDirectorio(q = ""): Promise<ClienteDir[]> {
   const rows = await consulta(
     `select c.id, c.nombre, c.email, c.whatsapp, c.es_leadtion, c.es_agencia,
             coalesce(c.estado_actual,'activo') estado,
+            coalesce(c.stripe_no_aplica, false) no_stripe,
             (c.stripe_customer_id is not null and c.stripe_customer_id <> '') tiene_stripe,
             (c.es_leadtion or exists (
                select 1 from public.factura_mensual fm
@@ -77,11 +81,12 @@ export async function listarDirectorio(q = ""): Promise<ClienteDir[]> {
     const tipo: TipoCli = r.es_agencia ? "agencia" : r.es_leadtion ? "leadtion" : "otro";
     const usd = Boolean(r.usd);
     const tieneStripe = Boolean(r.tiene_stripe);
+    const noStripe = Boolean(r.no_stripe);
     let cobro: CobroEstado = "al_dia";
     if (estado === "cancelado") cobro = "cancelado";
     else if (estado === "pausado") cobro = "pausado";
     else if (r.fallido) cobro = "fallido";
-    const alerta = cobro === "fallido" || (estado === "activo" && usd && !tieneStripe);
+    const alerta = cobro === "fallido" || (estado === "activo" && usd && !tieneStripe && !noStripe);
     return {
       id: Number(r.id),
       nombre: String(r.nombre),
@@ -91,6 +96,7 @@ export async function listarDirectorio(q = ""): Promise<ClienteDir[]> {
       estado,
       usd,
       tieneStripe,
+      noStripe,
       servicios: (r.servicios as string | null) ?? null,
       ultimoPago: toISO(r.ultimo_pago),
       cobro,
@@ -130,6 +136,7 @@ export interface CobroDir {
 }
 export interface StripeDir {
   vinculado: boolean;
+  noAplica: boolean;
   customerId: string | null;
   emailPlataforma: string | null;
   emailStripe: string | null;
@@ -172,11 +179,13 @@ export interface FichaDir {
 }
 
 export async function fichaDirectorio(id: number): Promise<FichaDir | null> {
+  await asegurarColumnasVinculacion();
   const base = await consulta(
     `select id, nombre, email, whatsapp, es_leadtion, es_agencia,
             coalesce(estado_actual,'activo') estado, motivo_estado, fecha_activacion,
             plan, valor_licencia_general, soporte_valor, incluye_crm_en_marketing,
-            servicios_adicionales, notas, coalesce(stripe_customer_id,'') scid
+            servicios_adicionales, notas, coalesce(stripe_customer_id,'') scid,
+            coalesce(stripe_no_aplica, false) no_aplica
        from public.clientes where id = $1`,
     [id],
   );
@@ -233,6 +242,7 @@ export async function fichaDirectorio(id: number): Promise<FichaDir | null> {
   const emailPlataforma = (r.email as string | null) ?? null;
   const stripe: StripeDir = {
     vinculado: scid !== "",
+    noAplica: Boolean(r.no_aplica),
     customerId: scid || null,
     emailPlataforma,
     emailStripe: null,

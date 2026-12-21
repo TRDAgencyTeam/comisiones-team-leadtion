@@ -4,6 +4,46 @@ import { revalidatePath } from "next/cache";
 import { soloAdmin } from "@/lib/sesion";
 import { flash } from "@/lib/flash";
 import { consulta } from "@/lib/db";
+import { vincularClientesStripeAuto, asegurarColumnasVinculacion } from "@/lib/stripe-vinculacion";
+
+/** Aplica YA (sin esperar al cron de las 6am) todos los emparejamientos de alta certeza. */
+export async function aplicarVinculacionAhora() {
+  await soloAdmin();
+  const r = await vincularClientesStripeAuto();
+  await flash(
+    r.vinculados || r.correosRellenados
+      ? `Enlazados ${r.vinculados} · correos rellenados ${r.correosRellenados}`
+      : "No había nada por enlazar con certeza",
+  );
+  revalidatePath("/trd/clientes/conciliacion");
+  revalidatePath("/trd/clientes/directorio");
+}
+
+/** Marca un cliente como "no paga por Stripe" (p. ej. Zelle): deja de salir como dudoso/alerta. */
+export async function marcarNoStripe(formData: FormData) {
+  await soloAdmin();
+  const clienteId = Number(formData.get("clienteId"));
+  if (!Number.isFinite(clienteId) || clienteId <= 0) { await flash("Cliente inválido"); return; }
+  await asegurarColumnasVinculacion();
+  await consulta(`update public.clientes set stripe_no_aplica = true where id = $1`, [clienteId]);
+  await flash("Marcado: no paga por Stripe");
+  revalidatePath("/trd/clientes/conciliacion");
+  revalidatePath("/trd/clientes/directorio");
+  revalidatePath(`/trd/clientes/directorio/${clienteId}`);
+}
+
+/** Revierte el "no paga por Stripe" (vuelve a considerarse para vincular). */
+export async function reactivarStripe(formData: FormData) {
+  await soloAdmin();
+  const clienteId = Number(formData.get("clienteId"));
+  if (!Number.isFinite(clienteId) || clienteId <= 0) { await flash("Cliente inválido"); return; }
+  await asegurarColumnasVinculacion();
+  await consulta(`update public.clientes set stripe_no_aplica = false where id = $1`, [clienteId]);
+  await flash("Reactivado para Stripe");
+  revalidatePath("/trd/clientes/conciliacion");
+  revalidatePath("/trd/clientes/directorio");
+  revalidatePath(`/trd/clientes/directorio/${clienteId}`);
+}
 /** Vincula manualmente un cliente de la plataforma con un customer de Stripe. */
 export async function vincularManual(formData: FormData) {
   await soloAdmin();

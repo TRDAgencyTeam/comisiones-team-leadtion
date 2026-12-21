@@ -22,10 +22,20 @@ export interface ResultadoVinculacion {
   nombresVinculados: string[];
 }
 
+let columnasListas = false;
+/** Crea (una vez) la columna stripe_no_aplica: clientes que NO pagan por Stripe (p. ej. Zelle). */
+export async function asegurarColumnasVinculacion(): Promise<void> {
+  if (columnasListas) return;
+  await consulta(`alter table public.clientes add column if not exists stripe_no_aplica boolean not null default false`);
+  columnasListas = true;
+}
+
 /** Consulta la población USD (Facturación USA LLC o Leadtion, no cancelados). */
-async function poblacionUsd(): Promise<{ id: number; nombre: string; email: string; scid: string }[]> {
-  return (await consulta(
-    `select c.id, c.nombre, lower(coalesce(c.email,'')) email, coalesce(c.stripe_customer_id,'') scid
+async function poblacionUsd(): Promise<{ id: number; nombre: string; email: string; scid: string; noAplica: boolean }[]> {
+  await asegurarColumnasVinculacion();
+  const rows = (await consulta(
+    `select c.id, c.nombre, lower(coalesce(c.email,'')) email, coalesce(c.stripe_customer_id,'') scid,
+            coalesce(c.stripe_no_aplica, false) no_aplica
        from public.clientes c
       where coalesce(c.estado_actual,'activo') <> 'cancelado'
         and (
@@ -36,7 +46,8 @@ async function poblacionUsd(): Promise<{ id: number; nombre: string; email: stri
           )
         )
       order by c.nombre`,
-  )) as { id: number; nombre: string; email: string; scid: string }[];
+  )) as { id: number; nombre: string; email: string; scid: string; no_aplica: boolean }[];
+  return rows.map((r) => ({ id: r.id, nombre: r.nombre, email: r.email, scid: r.scid, noAplica: Boolean(r.no_aplica) }));
 }
 
 /** Directorio de customers de Stripe (uno por customer, con nombre/correo/monto/estado). */
@@ -113,7 +124,7 @@ export async function previsualizarVinculacionStripe(): Promise<VistaVinculacion
 
   const yaVinculados = clientes.filter((c) => c.scid).map((c) => ({ nombre: c.nombre, email: c.email }));
 
-  const pendientes = clientes.filter((c) => !c.scid);
+  const pendientes = clientes.filter((c) => !c.scid && !c.noAplica);
   const porEmail = new Map<string, { id: number; nombre: string; email: string }>();
   for (const p of pendientes) if (p.email) porEmail.set(p.email, { id: p.id, nombre: p.nombre, email: p.email });
   const libres = new Map<number, { id: number; nombre: string; email: string }>();
@@ -178,7 +189,7 @@ export async function vincularClientesStripeAuto(): Promise<ResultadoVinculacion
   const customers = [...porCustomer.values()];
 
   // Candidatos libres (sin enlazar) y customers ya usados por alguien.
-  const pendientes = clientes.filter((c) => !c.scid);
+  const pendientes = clientes.filter((c) => !c.scid && !c.noAplica);
   const porEmail = new Map<string, { id: number; nombre: string }>();
   for (const p of pendientes) if (p.email) porEmail.set(p.email, { id: p.id, nombre: p.nombre });
   const libres = new Map<number, { id: number; nombre: string }>();

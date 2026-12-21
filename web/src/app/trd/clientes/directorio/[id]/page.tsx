@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { soloAdmin } from "@/lib/sesion";
 import { fichaDirectorio } from "@/lib/directorio";
 import { mesLargo } from "@/lib/clientes";
-import { InfoTip } from "@/components/InfoTip";
+import { marcarNoStripe, reactivarStripe } from "../../conciliacion/acciones";
 
 export const metadata = { title: "Ficha de cliente" };
 export const dynamic = "force-dynamic";
@@ -46,7 +46,9 @@ export default async function FichaDirPage({ params }: { params: Promise<{ id: s
             {c.estado === "activo" ? <span className="conc-badge ok">Activo</span>
               : c.estado === "pausado" ? <span className="conc-badge warn">Pausado</span>
               : <span className="conc-badge">Cancelado</span>}
-            {c.stripe.vinculado ? <span className="conc-badge ok">Stripe ✓</span> : <span className="conc-badge warn">Stripe sin vincular</span>}
+            {c.stripe.vinculado ? <span className="conc-badge ok">Stripe ✓</span>
+              : c.stripe.noAplica ? <span className="conc-badge">No paga por Stripe</span>
+              : <span className="conc-badge warn">Stripe sin vincular</span>}
           </div>
         </div>
         <div className="dir-fhead-act">
@@ -117,12 +119,25 @@ export default async function FichaDirPage({ params }: { params: Promise<{ id: s
                   <div><dt>Suscripción</dt><dd>{c.stripe.suscripcion ?? "—"}</dd></div>
                 </dl>
               </>
+            ) : c.stripe.noAplica ? (
+              <>
+                <div className="dir-stripe-ok" style={{ background: "color-mix(in srgb, var(--muted) 12%, transparent)", color: "var(--muted)" }}>Marcado: no paga por Stripe</div>
+                <p className="cf-hint" style={{ margin: "8px 0 0" }}>Este cliente paga por otro medio (Zelle, transferencia…), así que no se busca en Stripe ni cuenta como alerta.</p>
+                <form action={reactivarStripe} style={{ marginTop: 8 }}>
+                  <input type="hidden" name="clienteId" value={c.id} />
+                  <button type="submit" className="cf-btn cf-btn-ghost">Volver a considerar para Stripe</button>
+                </form>
+              </>
             ) : (
               <>
                 <div className="dir-stripe-warn">⚠ Sin vincular a Stripe</div>
                 <p className="cf-hint" style={{ margin: "8px 0 0" }}>
-                  Este cliente no está enlazado a una cuenta de Stripe. Si tiene cuenta, enlázalo en <Link href="/trd/clientes/conciliacion" className="link-ver">Conciliación →</Link> (ahí eliges la cuenta). Si paga por otro medio (Colombia/transferencia), déjalo así.
+                  Si tiene cuenta en Stripe, enlázalo en <Link href="/trd/clientes/conciliacion" className="link-ver">Conciliación →</Link> (ahí eliges la cuenta). Si paga por otro medio, márcalo abajo para que deje de salir como alerta.
                 </p>
+                <form action={marcarNoStripe} style={{ marginTop: 8 }}>
+                  <input type="hidden" name="clienteId" value={c.id} />
+                  <button type="submit" className="cf-btn cf-btn-ghost">No paga por Stripe</button>
+                </form>
               </>
             )}
           </div>

@@ -25,6 +25,7 @@ function CobroBadge({ c }: { c: ClienteDir }) {
 }
 function StripeBadge({ c }: { c: ClienteDir }) {
   if (c.tieneStripe) return <span className="conc-badge ok">✓ Sincronizado</span>;
+  if (c.noStripe) return <span className="conc-badge">No paga por Stripe</span>;
   if (c.usd && c.estado === "activo") return <span className="conc-badge warn">⚠ Sin vincular</span>;
   return <span className="conc-badge">—</span>;
 }

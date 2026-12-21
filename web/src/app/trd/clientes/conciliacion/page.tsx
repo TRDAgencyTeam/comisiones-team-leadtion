@@ -3,7 +3,7 @@ import { soloAdmin } from "@/lib/sesion";
 import { vistaConciliacionLeadtion, type FilaLeadtion, type TipoLeadtion, type SubSinVincular } from "@/lib/conciliacion";
 import { previsualizarVinculacionStripe } from "@/lib/stripe-vinculacion";
 import { InfoTip } from "@/components/InfoTip";
-import { vincularManual, vincularClienteExistente, ignorarSub } from "./acciones";
+import { vincularManual, vincularClienteExistente, ignorarSub, aplicarVinculacionAhora, marcarNoStripe } from "./acciones";
 
 export const metadata = { title: "Conciliación Stripe" };
 export const dynamic = "force-dynamic";
@@ -96,18 +96,25 @@ export default async function ConciliacionPage() {
               <div className="cf-sec-head"><h2>Vincular clientes con Stripe <span className="count">{vinc.totalUsd}</span>
                 <InfoTip titulo="¿Qué hago aquí?">Cada cliente de EE. UU. debe quedar enlazado con su cuenta de Stripe (así sus pagos se marcan solos y cuadra la conciliación). La plataforma enlaza sola, cada día, los que puede identificar con certeza (correo igual o nombre único). Lo ÚNICO que haces aquí es resolver los <b>dudosos</b>: si tienen cuenta en Stripe, la eliges del desplegable; si no la tienen (aún no han pagado por Stripe o pagan por otro medio), los dejas así.</InfoTip>
               </h2></div>
-              <p className="cf-nota" style={{ marginTop: 0 }}>
-                De <b>{vinc.totalUsd}</b> clientes de EE. UU., <b>{vinc.yaVinculados.length}</b> ya están enlazados a Stripe
-                {vinc.propuestas.length > 0 && <> y <b>{vinc.propuestas.length}</b> se enlazarán solos</>}.
-                {vinc.sinMatch.length > 0
-                  ? <> Tu única tarea: revisar los <b>{vinc.sinMatch.length} dudosos</b> de abajo.</>
-                  : <> No queda nada por hacer a mano.</>}
-              </p>
+              <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginTop: 0 }}>
+                <p className="cf-nota" style={{ margin: 0, flex: 1, minWidth: 260 }}>
+                  De <b>{vinc.totalUsd}</b> clientes de EE. UU., <b>{vinc.yaVinculados.length}</b> ya están enlazados a Stripe
+                  {vinc.propuestas.length > 0 && <> y <b>{vinc.propuestas.length}</b> se pueden enlazar solos</>}.
+                  {vinc.sinMatch.length > 0
+                    ? <> Tu única tarea: revisar los <b>{vinc.sinMatch.length} dudosos</b> de abajo.</>
+                    : <> No queda nada por hacer a mano.</>}
+                </p>
+                {vinc.propuestas.length > 0 && (
+                  <form action={aplicarVinculacionAhora}>
+                    <button type="submit" className="cf-btn">Enlazar {vinc.propuestas.length} ahora</button>
+                  </form>
+                )}
+              </div>
 
               {vinc.sinMatch.length > 0 && (
                 <div className="cf-table-wrap">
                   <table className="cf-table" style={{ minWidth: 0 }}>
-                    <thead><tr><th>Cliente (plataforma)</th><th>Correo</th><th>Cuenta de Stripe</th></tr></thead>
+                    <thead><tr><th>Cliente (plataforma)</th><th>Correo</th><th>Cuenta de Stripe</th><th></th></tr></thead>
                     <tbody>
                       {vinc.sinMatch.map((c) => (
                         <tr key={c.clienteId} className="conc-warn">
@@ -127,6 +134,12 @@ export default async function ConciliacionPage() {
                               <button type="submit" className="cf-btn cf-btn-ghost">Vincular</button>
                             </form>
                           </td>
+                          <td>
+                            <form action={marcarNoStripe}>
+                              <input type="hidden" name="clienteId" value={c.clienteId} />
+                              <button type="submit" className="cf-btn cf-btn-ghost" title="Este cliente no paga por Stripe (p. ej. Zelle): deja de aparecer aquí">No paga por Stripe</button>
+                            </form>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -136,7 +149,7 @@ export default async function ConciliacionPage() {
 
               {vinc.propuestas.length > 0 && (
                 <details className="cf-nota" style={{ marginTop: 8 }}>
-                  <summary><b>{vinc.propuestas.length} se enlazan solos</b> (automático, no tienes que hacer nada)</summary>
+                  <summary><b>{vinc.propuestas.length} se enlazan solos</b> (automático en la corrida de las 6am, o con el botón «Enlazar ahora»)</summary>
                   <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
                     {vinc.propuestas.map((p) => (
                       <li key={p.clienteId}>{p.nombre} → <b>{p.nombreStripe || p.emailPropuesto || "Stripe"}</b> <span className="cf-muted-num">({p.razon === "correo" ? "correo igual" : "nombre único"})</span></li>
