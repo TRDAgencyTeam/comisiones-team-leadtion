@@ -39,15 +39,20 @@ async function poblacionUsd(): Promise<{ id: number; nombre: string; email: stri
   )) as { id: number; nombre: string; email: string; scid: string }[];
 }
 
-/** Directorio de customers de Stripe (uno por customer, con nombre/correo). */
+/** Directorio de customers de Stripe (uno por customer, con nombre/correo/monto/estado). */
 async function directorioStripe() {
   const subs = await listarSuscripciones();
-  const porCustomer = new Map<string, { customerId: string; email: string | null; nombre: string | null }>();
+  const porCustomer = new Map<string, { customerId: string; email: string | null; nombre: string | null; monto: number; estado: string }>();
   for (const s of subs) {
     if (!s.customerId) continue;
     const cur = porCustomer.get(s.customerId);
-    if (!cur) porCustomer.set(s.customerId, { customerId: s.customerId, email: s.email, nombre: s.nombre });
-    else { if (!cur.email && s.email) cur.email = s.email; if (!cur.nombre && s.nombre) cur.nombre = s.nombre; }
+    if (!cur) porCustomer.set(s.customerId, { customerId: s.customerId, email: s.email, nombre: s.nombre, monto: s.montoMensualUsd ?? 0, estado: s.estado });
+    else {
+      if (!cur.email && s.email) cur.email = s.email;
+      if (!cur.nombre && s.nombre) cur.nombre = s.nombre;
+      if ((s.montoMensualUsd ?? 0) > cur.monto) cur.monto = s.montoMensualUsd ?? 0;
+      if (cur.estado !== "active" && s.estado === "active") cur.estado = s.estado;
+    }
   }
   return porCustomer;
 }
@@ -61,12 +66,19 @@ export interface PropuestaVinc {
   nombreStripe: string;
   razon: "correo" | "nombre";
 }
+export interface CandidatoStripe {
+  customerId: string;
+  nombre: string;
+  monto: number;
+  estado: string;
+}
 export interface VistaVinculacion {
   stripeOk: boolean;
   totalUsd: number;
   yaVinculados: { nombre: string; email: string }[];
   propuestas: PropuestaVinc[];
-  sinMatch: { nombre: string; email: string }[];
+  sinMatch: { clienteId: number; nombre: string; email: string }[];
+  candidatos: CandidatoStripe[];
   correosARellenar: { nombre: string; email: string }[];
 }
 
@@ -76,7 +88,7 @@ export interface VistaVinculacion {
  * propondría, para que el dueño confirme antes de que el cron lo aplique en bloque.
  */
 export async function previsualizarVinculacionStripe(): Promise<VistaVinculacion> {
-  const vacio: VistaVinculacion = { stripeOk: false, totalUsd: 0, yaVinculados: [], propuestas: [], sinMatch: [], correosARellenar: [] };
+  const vacio: VistaVinculacion = { stripeOk: false, totalUsd: 0, yaVinculados: [], propuestas: [], sinMatch: [], candidatos: [], correosARellenar: [] };
   if (!stripeConfigurado()) return vacio;
 
   const clientes = await poblacionUsd();
@@ -115,7 +127,13 @@ export async function previsualizarVinculacionStripe(): Promise<VistaVinculacion
 
   const sinMatch = pendientes
     .filter((c) => !emparejados.has(c.id))
-    .map((c) => ({ nombre: c.nombre, email: c.email }));
+    .map((c) => ({ clienteId: c.id, nombre: c.nombre, email: c.email }));
+
+  // Cuentas de Stripe que quedaron SIN emparejar: el pool para resolver dudosos a mano.
+  const candidatos: CandidatoStripe[] = customers
+    .filter((c) => !usados.has(c.customerId))
+    .map((c) => ({ customerId: c.customerId, nombre: c.nombre ?? "(sin nombre)", monto: c.monto, estado: c.estado }))
+    .sort((a, b) => a.nombre.localeCompare(b.nombre));
 
   const correosARellenar = clientes
     .filter((c) => c.scid && !c.email && porCustomer.get(c.scid)?.email)
@@ -127,6 +145,7 @@ export async function previsualizarVinculacionStripe(): Promise<VistaVinculacion
     yaVinculados,
     propuestas,
     sinMatch,
+    candidatos,
     correosARellenar,
   };
 }
