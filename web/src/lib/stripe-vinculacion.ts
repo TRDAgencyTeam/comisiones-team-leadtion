@@ -22,12 +22,9 @@ export interface ResultadoVinculacion {
   nombresVinculados: string[];
 }
 
-export async function vincularClientesStripeAuto(): Promise<ResultadoVinculacion> {
-  const vacio: ResultadoVinculacion = { vinculados: 0, correosRellenados: 0, nombresVinculados: [] };
-  if (!stripeConfigurado()) return vacio;
-
-  // Población USD: aparecen en Facturación USA (factura LLC no anulada) o son Leadtion.
-  const clientes = (await consulta(
+/** Consulta la población USD (Facturación USA LLC o Leadtion, no cancelados). */
+async function poblacionUsd(): Promise<{ id: number; nombre: string; email: string; scid: string }[]> {
+  return (await consulta(
     `select c.id, c.nombre, lower(coalesce(c.email,'')) email, coalesce(c.stripe_customer_id,'') scid
        from public.clientes c
       where coalesce(c.estado_actual,'activo') <> 'cancelado'
@@ -37,10 +34,13 @@ export async function vincularClientesStripeAuto(): Promise<ResultadoVinculacion
             select 1 from public.factura_mensual f
              where f.cliente_id = c.id and f.entidad = 'LLC' and f.estado <> 'anulado'
           )
-        )`,
+        )
+      order by c.nombre`,
   )) as { id: number; nombre: string; email: string; scid: string }[];
+}
 
-  // Directorio de customers de Stripe (uno por customer; prioriza el que trae nombre/correo).
+/** Directorio de customers de Stripe (uno por customer, con nombre/correo). */
+async function directorioStripe() {
   const subs = await listarSuscripciones();
   const porCustomer = new Map<string, { customerId: string; email: string | null; nombre: string | null }>();
   for (const s of subs) {
@@ -49,6 +49,97 @@ export async function vincularClientesStripeAuto(): Promise<ResultadoVinculacion
     if (!cur) porCustomer.set(s.customerId, { customerId: s.customerId, email: s.email, nombre: s.nombre });
     else { if (!cur.email && s.email) cur.email = s.email; if (!cur.nombre && s.nombre) cur.nombre = s.nombre; }
   }
+  return porCustomer;
+}
+
+export interface PropuestaVinc {
+  clienteId: number;
+  nombre: string;
+  emailActual: string;
+  emailPropuesto: string;
+  customerId: string;
+  nombreStripe: string;
+  razon: "correo" | "nombre";
+}
+export interface VistaVinculacion {
+  stripeOk: boolean;
+  totalUsd: number;
+  yaVinculados: { nombre: string; email: string }[];
+  propuestas: PropuestaVinc[];
+  sinMatch: { nombre: string; email: string }[];
+  correosARellenar: { nombre: string; email: string }[];
+}
+
+/**
+ * VISTA PREVIA — NO escribe nada. Corre la MISMA lógica conservadora de
+ * emparejamiento que `vincularClientesStripeAuto` pero solo para mostrar qué
+ * propondría, para que el dueño confirme antes de que el cron lo aplique en bloque.
+ */
+export async function previsualizarVinculacionStripe(): Promise<VistaVinculacion> {
+  const vacio: VistaVinculacion = { stripeOk: false, totalUsd: 0, yaVinculados: [], propuestas: [], sinMatch: [], correosARellenar: [] };
+  if (!stripeConfigurado()) return vacio;
+
+  const clientes = await poblacionUsd();
+  const porCustomer = await directorioStripe();
+  const customers = [...porCustomer.values()];
+
+  const yaVinculados = clientes.filter((c) => c.scid).map((c) => ({ nombre: c.nombre, email: c.email }));
+
+  const pendientes = clientes.filter((c) => !c.scid);
+  const porEmail = new Map<string, { id: number; nombre: string; email: string }>();
+  for (const p of pendientes) if (p.email) porEmail.set(p.email, { id: p.id, nombre: p.nombre, email: p.email });
+  const libres = new Map<number, { id: number; nombre: string; email: string }>();
+  for (const p of pendientes) libres.set(p.id, { id: p.id, nombre: p.nombre, email: p.email });
+  const usados = new Set<string>();
+  for (const c of clientes) if (c.scid) usados.add(c.scid);
+
+  const propuestas: PropuestaVinc[] = [];
+  const emparejados = new Set<number>();
+  for (const cust of customers) {
+    if (usados.has(cust.customerId)) continue;
+    const em = (cust.email ?? "").trim().toLowerCase();
+    let hit: { id: number; nombre: string; email: string } | null = null;
+    let razon: "correo" | "nombre" = "correo";
+    if (em && porEmail.has(em)) { hit = porEmail.get(em)!; razon = "correo"; }
+    if (!hit) { const m = mejorCliente(cust.nombre, [...libres.values()]); if (m) { hit = libres.get(m.id)!; razon = "nombre"; } }
+    if (!hit) continue;
+    propuestas.push({
+      clienteId: hit.id, nombre: hit.nombre, emailActual: hit.email,
+      emailPropuesto: em, customerId: cust.customerId, nombreStripe: cust.nombre ?? "", razon,
+    });
+    emparejados.add(hit.id);
+    libres.delete(hit.id);
+    if (em) porEmail.delete(em);
+    usados.add(cust.customerId);
+  }
+
+  const sinMatch = pendientes
+    .filter((c) => !emparejados.has(c.id))
+    .map((c) => ({ nombre: c.nombre, email: c.email }));
+
+  const correosARellenar = clientes
+    .filter((c) => c.scid && !c.email && porCustomer.get(c.scid)?.email)
+    .map((c) => ({ nombre: c.nombre, email: porCustomer.get(c.scid)!.email! }));
+
+  return {
+    stripeOk: true,
+    totalUsd: clientes.length,
+    yaVinculados,
+    propuestas,
+    sinMatch,
+    correosARellenar,
+  };
+}
+
+export async function vincularClientesStripeAuto(): Promise<ResultadoVinculacion> {
+  const vacio: ResultadoVinculacion = { vinculados: 0, correosRellenados: 0, nombresVinculados: [] };
+  if (!stripeConfigurado()) return vacio;
+
+  // Población USD: aparecen en Facturación USA (factura LLC no anulada) o son Leadtion.
+  const clientes = await poblacionUsd();
+
+  // Directorio de customers de Stripe (uno por customer; prioriza el que trae nombre/correo).
+  const porCustomer = await directorioStripe();
   const customers = [...porCustomer.values()];
 
   // Candidatos libres (sin enlazar) y customers ya usados por alguien.

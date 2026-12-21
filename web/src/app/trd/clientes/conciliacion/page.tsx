@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { soloAdmin } from "@/lib/sesion";
 import { vistaConciliacionLeadtion, type FilaLeadtion, type TipoLeadtion, type SubSinVincular } from "@/lib/conciliacion";
+import { previsualizarVinculacionStripe } from "@/lib/stripe-vinculacion";
 import { InfoTip } from "@/components/InfoTip";
 import { vincularManual, vincularClienteExistente, ignorarSub } from "./acciones";
 
@@ -61,6 +62,7 @@ export default async function ConciliacionPage() {
   await soloAdmin();
   const lt = await vistaConciliacionLeadtion();
   const subsSinCliente = lt.subsSinVincular;
+  const vinc = await previsualizarVinculacionStripe();
 
   return (
     <main className="cf cfb">
@@ -87,6 +89,68 @@ export default async function ConciliacionPage() {
             <div className={lt.resumen.sinSubActiva ? "hl" : ""}><span>⚠ Sin suscripción activa</span><b>{lt.resumen.sinSubActiva}</b></div>
             <div><span>Total mensual en Stripe</span><b>{usd(lt.resumen.montoStripe)}</b></div>
           </div>
+
+          {vinc.stripeOk && (
+            <>
+              <div className="cf-sec-head"><h2>Vista previa de vinculación · todos los clientes USD <span className="count">{vinc.totalUsd}</span>
+                <InfoTip titulo="Vista previa (solo lectura)">Esto NO modifica nada: solo muestra qué haría la vinculación automática (que corre sola cada día a las 6 a.m.) para TODOS los clientes del lado USA — Facturación LLC + Leadtion, agencia y recurrentes con licencia incluida. Enlaza solo con alta certeza (correo exacto o nombre único, sin acentos ni sufijos LLC/PA). Los dudosos quedan para el desplegable manual. Sirve para que confirmes antes de aplicarlo en bloque.</InfoTip>
+              </h2></div>
+              <div className="cf-iva-strip cfb-strip" style={{ gridTemplateColumns: "repeat(4, 1fr)" }}>
+                <div><span>Clientes USD</span><b>{vinc.totalUsd}</b></div>
+                <div><span>Ya vinculados</span><b>{vinc.yaVinculados.length}</b></div>
+                <div className={vinc.propuestas.length ? "hl" : ""}><span>Propuestas nuevas</span><b>{vinc.propuestas.length}</b></div>
+                <div className={vinc.sinMatch.length ? "hl" : ""}><span>Dudosos (a mano)</span><b>{vinc.sinMatch.length}</b></div>
+              </div>
+
+              {vinc.propuestas.length > 0 && (
+                <div className="cf-table-wrap">
+                  <table className="cf-table" style={{ minWidth: 0 }}>
+                    <thead><tr><th>Cliente (plataforma)</th><th>Correo actual</th><th>→ Cuenta en Stripe</th><th>Correo a asignar</th><th>Coincidencia</th></tr></thead>
+                    <tbody>
+                      {vinc.propuestas.map((p) => (
+                        <tr key={p.clienteId} className="conc-warn">
+                          <td className="nom">{p.nombre}</td>
+                          <td className="srv">{p.emailActual || <span className="cf-muted-num">sin correo</span>}</td>
+                          <td className="srv">{p.nombreStripe || <span className="cf-muted-num">—</span>}</td>
+                          <td className="srv">{p.emailPropuesto || <span className="cf-muted-num">—</span>}</td>
+                          <td><span className={`conc-badge ${p.razon === "correo" ? "ok" : "info"}`}>{p.razon === "correo" ? "Correo exacto" : "Nombre único"}</span></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {vinc.correosARellenar.length > 0 && (
+                <>
+                  <div className="cf-sec-head"><h2>Correos a rellenar (ya vinculados, sin correo) <span className="count">{vinc.correosARellenar.length}</span></h2></div>
+                  <div className="cf-table-wrap">
+                    <table className="cf-table" style={{ minWidth: 0 }}>
+                      <thead><tr><th>Cliente</th><th>Correo a asignar (desde Stripe)</th></tr></thead>
+                      <tbody>
+                        {vinc.correosARellenar.map((c, i) => (
+                          <tr key={i}><td className="nom">{c.nombre}</td><td className="srv">{c.email}</td></tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+
+              {vinc.propuestas.length === 0 && vinc.correosARellenar.length === 0 && (
+                <p className="cf-nota">No hay nada por vincular en este momento: todos los clientes USD con coincidencia confiable ya están enlazados{vinc.sinMatch.length ? `. Quedan ${vinc.sinMatch.length} dudosos para resolver a mano abajo.` : "."}</p>
+              )}
+
+              {vinc.sinMatch.length > 0 && (
+                <details className="cf-nota" style={{ marginTop: 8 }}>
+                  <summary><b>{vinc.sinMatch.length} clientes USD sin coincidencia confiable</b> (no se tocan solos — resuélvelos a mano con los desplegables)</summary>
+                  <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
+                    {vinc.sinMatch.map((c, i) => <li key={i}>{c.nombre}{c.email ? ` · ${c.email}` : ""}</li>)}
+                  </ul>
+                </details>
+              )}
+            </>
+          )}
 
           <div className="cf-sec-head"><h2>Clientes Leadtion <span className="count">{lt.filas.length}</span></h2></div>
           <div className="cf-table-wrap">
