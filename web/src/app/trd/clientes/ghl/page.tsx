@@ -47,6 +47,14 @@ export default async function Page() {
             </table>
           </div>
 
+          {d.detalle && (
+            <div className="cf-nota" style={{ marginTop: 16, padding: 12, border: "1px solid var(--border)", borderRadius: 8 }}>
+              <b>Sondeo de detalle · {d.detalle.nombre}</b> (status {d.detalle.status} {d.detalle.ok ? "✓" : "✗"})
+              <div style={{ marginTop: 6, fontSize: 12 }}><b>Campos del objeto location:</b> <span style={{ fontFamily: "var(--mono, monospace)" }}>{d.detalle.claves.join(", ") || "—"}</span></div>
+              <div style={{ marginTop: 6, fontSize: 12 }}><b>Pistas WhatsApp/phone/integration:</b> <span style={{ fontFamily: "var(--mono, monospace)" }}>{d.detalle.pistasWhatsapp}</span></div>
+            </div>
+          )}
+
           {d.locations && d.locations.length > 0 && (
             <>
               <div className="cf-sec-head" style={{ marginTop: 20 }}>

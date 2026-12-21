@@ -53,6 +53,7 @@ export interface DiagnosticoGhl {
   companyId: string | null;
   intentos: { nombre: string; path: string; status: number; ok: boolean; resumen: string }[];
   locations?: LocationGhl[];
+  detalle?: { id: string; nombre: string; status: number; ok: boolean; claves: string[]; pistasWhatsapp: string };
 }
 
 /**
@@ -92,5 +93,20 @@ export async function diagnosticoGhl(): Promise<DiagnosticoGhl> {
     intentos.push({ nombre: p.nombre, path: p.path, status: r.status, ok: r.ok, resumen });
     if (locations) break;
   }
-  return { configurado, companyId, intentos, locations };
+
+  // Sondeo: detalle de una subcuenta, para ver si expone estado de WhatsApp/integraciones.
+  let detalle: DiagnosticoGhl["detalle"];
+  if (locations && locations.length > 0) {
+    const l0 = locations[0];
+    const r = await ghlFetch(`/locations/${encodeURIComponent(l0.id)}`);
+    const b = r.body as Record<string, unknown> | null;
+    const loc = (b && typeof b === "object" && (b.location as Record<string, unknown>)) || (b as Record<string, unknown>) || {};
+    const claves = loc && typeof loc === "object" ? Object.keys(loc) : [];
+    const crudo = JSON.stringify(r.body ?? {});
+    const pistas = crudo.match(/[a-zA-Z_]*(whatsapp|wa_|phone|lc_|conversationProvider|integration)[a-zA-Z_]*/gi);
+    const pistasWhatsapp = pistas ? Array.from(new Set(pistas)).slice(0, 25).join(", ") : "(ninguna pista de whatsapp/phone/integration en el objeto)";
+    detalle = { id: l0.id, nombre: l0.name, status: r.status, ok: r.ok, claves, pistasWhatsapp };
+  }
+
+  return { configurado, companyId, intentos, locations, detalle };
 }
