@@ -2,6 +2,7 @@ import "server-only";
 import { consulta } from "@/lib/db";
 import { hoyISO } from "@/lib/fecha";
 import { renovacionesPendientes, PROVEEDOR_LABEL } from "@/lib/dominios";
+import { avisosRecientes } from "@/lib/avisos";
 
 /**
  * Notificaciones de la plataforma madre (campanita). Hoy: clientes de PAGO ÚNICO
@@ -10,7 +11,7 @@ import { renovacionesPendientes, PROVEEDOR_LABEL } from "@/lib/dominios";
  */
 export interface Notificacion {
   id: string;
-  tipo: "renovacion" | "cobro" | "dominio";
+  tipo: "renovacion" | "cobro" | "dominio" | "conciliacion";
   clienteId: number;
   titulo: string;
   detalle: string;
@@ -99,5 +100,18 @@ export async function notificacionesPendientes(): Promise<Notificacion[]> {
     };
   });
 
-  return [...nCobros, ...nRenov, ...nDom];
+  // Avisos persistidos recientes (p. ej. conciliación automática de Stripe). Caducan solos.
+  const avisos = await avisosRecientes(7);
+  const nAvisos: Notificacion[] = avisos.map((a) => ({
+    id: `aviso-${a.id}`,
+    tipo: "conciliacion" as const,
+    clienteId: 0,
+    titulo: a.titulo,
+    detalle: a.detalle,
+    dias: 0,
+    nivel: a.nivel,
+    href: a.href,
+  }));
+
+  return [...nCobros, ...nAvisos, ...nRenov, ...nDom];
 }

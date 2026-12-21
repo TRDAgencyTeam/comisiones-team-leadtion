@@ -5,7 +5,6 @@ import { redirect } from "next/navigation";
 import { consulta } from "@/lib/db";
 import { soloAdmin } from "@/lib/sesion";
 import { primerDiaMes, asegurarItemDetalle } from "@/lib/facturacion";
-import { sincronizarPagosStripe, type ResultadoSyncPagos } from "@/lib/stripe-sync";
 import { tasaUsdCop } from "@/lib/fx";
 import { crearClienteCompleto, recomputarPagosDeCliente, type NuevoClienteInput } from "@/app/membresias/acciones";
 import { registrarComisionComercial, COMERCIAL_DESDE } from "@/lib/comercial";
@@ -596,15 +595,6 @@ export async function guardarServiciosFactura(formData: FormData) {
 }
 
 /** Cambia solo el estado (semáforo) de una factura. */
-/** Reconciliación bajo demanda: marca "pagado" las facturas LLC cuyo cliente ya pagó
- *  en Stripe este mes. Devuelve el detalle para mostrarlo en la UI. */
-export async function accionSyncStripePagos(mes: string): Promise<ResultadoSyncPagos> {
-  await soloAdmin();
-  const r = await sincronizarPagosStripe(mes);
-  revalidatePath("/trd/clientes/facturacion");
-  return r;
-}
-
 export async function cambiarEstadoFactura(formData: FormData) {
   await soloAdmin();
   const id = Number(formData.get("id"));

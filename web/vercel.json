@@ -1,6 +1,7 @@
 {
   "crons": [
     { "path": "/api/cron/facturacion", "schedule": "0 6 1 * *" },
-    { "path": "/api/cron/recordatorios-facturas", "schedule": "0 13 * * *" }
+    { "path": "/api/cron/recordatorios-facturas", "schedule": "0 13 * * *" },
+    { "path": "/api/cron/conciliar-stripe", "schedule": "0 11 * * *" }
   ]
 }

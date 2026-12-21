@@ -4,6 +4,7 @@ import { consulta } from "@/lib/db";
 import { hoyISO } from "@/lib/fecha";
 import { emparejarCliente, datosCustomer, getStripe, stripeConfigurado, pagosRealesCliente } from "@/lib/stripe";
 import { configDunning } from "@/lib/dunning";
+import { crearAvisoConciliacion } from "@/lib/avisos";
 
 /** Descripción del cobro en Stripe (línea del invoice o descripción general). */
 function descripcionInvoice(inv: Stripe.Invoice): string {
@@ -387,4 +388,46 @@ export async function sincronizarPagosStripe(mes: string): Promise<ResultadoSync
   }
 
   return { revisadas: (facturas as unknown[]).length, marcadas, detalle };
+}
+
+/** Mes anterior a un "YYYY-MM". */
+function mesAnterior(mes: string): string {
+  const [y, m] = mes.split("-").map(Number);
+  const d = new Date(Date.UTC(y!, m! - 2, 1)); // m-1 es el mes actual (0-index) → -2 es el anterior
+  return d.toISOString().slice(0, 7);
+}
+
+export interface ResultadoConciliacionAuto {
+  meses: string[];
+  revisadas: number;
+  marcadas: number;
+  nombres: string[];
+}
+
+/**
+ * CONCILIACIÓN AUTOMÁTICA (cron diario). Red de seguridad del webhook: barre Stripe y
+ * marca "pagado" las facturas LLC pendientes que YA se pagaron pero que el webhook no
+ * alcanzó a marcar (endpoint caído, evento perdido, pago anterior a la conexión).
+ * Revisa el mes en curso y el anterior (pagos cerca del cambio de mes). Si marca algo,
+ * deja un aviso en la campanita para que Mauro sepa que el tiempo real corrigió un hueco.
+ */
+export async function conciliarPagosAuto(mesActual: string): Promise<ResultadoConciliacionAuto> {
+  const meses = [mesActual, mesAnterior(mesActual)];
+  let revisadas = 0;
+  let marcadas = 0;
+  const nombres: string[] = [];
+  for (const mes of meses) {
+    const r = await sincronizarPagosStripe(mes);
+    revisadas += r.revisadas;
+    marcadas += r.marcadas;
+    for (const d of r.detalle) if (d.marcada) nombres.push(d.nombre);
+  }
+  if (marcadas > 0) {
+    const lista = nombres.slice(0, 6).join(", ") + (nombres.length > 6 ? `, +${nombres.length - 6} más` : "");
+    await crearAvisoConciliacion(
+      `Conciliación Stripe · ${marcadas} ${marcadas === 1 ? "pago marcado" : "pagos marcados"}`,
+      `Se marcaron como pagadas facturas que Stripe ya había cobrado: ${lista}`,
+    );
+  }
+  return { meses, revisadas, marcadas, nombres };
 }
