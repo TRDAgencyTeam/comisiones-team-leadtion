@@ -6,7 +6,8 @@ import { soloAdmin } from "@/lib/sesion";
 import { flash } from "@/lib/flash";
 import { dispararDunning } from "@/lib/dunning";
 import { reclasificarPagoFallido } from "@/lib/stripe-sync";
-import { enviarEmail, emailConfigurado, plantillaCobroFallido, plantillaRevisionPagos } from "@/lib/email";
+import { enviarEmail, emailConfigurado, plantillaRevisionPagos } from "@/lib/email";
+import { textosPlantilla } from "@/lib/plantillas-db";
 
 const revalidar = () => {
   revalidatePath("/trd/clientes/cobros");
@@ -72,36 +73,6 @@ export async function reactivarCobro(formData: FormData) {
   revalidar();
 }
 
-/**
- * Envía los 6 correos de ejemplo (Leadtion y TRD · recordatorios 1/2/3) SOLO a
- * Contabilidad, para revisar los textos sin tocar a ningún cliente. Asunto con [EJEMPLO].
- */
-export async function enviarEjemplosCobro() {
-  await soloAdmin();
-  if (!emailConfigurado()) { await flash("Correo no configurado"); return; }
-  const destino = process.env.DUNNING_EMAIL_COPIA || "contable@turincondigital.com";
-  const ejemplos = [
-    { marca: "leadtion" as const, nombre: "Andrea", concepto: "Plan reactivación de base P2P - Leadtion CRM", monto: 197, motivo: "tu tarjeta no tiene fondos suficientes" },
-    { marca: "trd" as const, nombre: "Carlos", concepto: "Gestión de campañas de marketing", monto: 450, motivo: "tu tarjeta está vencida" },
-  ];
-  let enviados = 0;
-  for (const e of ejemplos) {
-    for (const nivel of [1, 2, 3] as const) {
-      const { subject, html } = plantillaCobroFallido({
-        nombre: e.nombre, marca: e.marca, nivel,
-        concepto: e.concepto, monto: e.monto, moneda: "usd",
-        hostedUrl: "https://leadtionteam.vercel.app", motivoTexto: e.motivo,
-      });
-      try {
-        await enviarEmail({ to: destino, subject: `[EJEMPLO] ${subject}`, html });
-        enviados++;
-      } catch { /* sigue con los demás */ }
-    }
-  }
-  await flash(enviados ? `${enviados} ejemplos enviados a Contabilidad` : "No se pudo enviar");
-  revalidar();
-}
-
 /** Envía el correo de REVISIÓN usando los datos de una fila ya existente en Cobros fallidos. */
 export async function enviarRevisionFila(formData: FormData) {
   await soloAdmin();
@@ -123,9 +94,11 @@ export async function enviarRevisionFila(formData: FormData) {
   }
 
   const desdeMes = (String(p.motivo_texto ?? "").match(/desde\s+(.+)$/i)?.[1] ?? "").trim() || "los últimos meses";
+  const marcaFila = String(p.marca) === "trd" ? "trd" : "leadtion";
   const { subject, html } = plantillaRevisionPagos({
     nombre: String(p.nombre ?? "cliente"),
-    marca: String(p.marca) === "trd" ? "trd" : "leadtion",
+    marca: marcaFila,
+    textos: await textosPlantilla("revision", marcaFila),
     concepto: String(p.concepto ?? ""),
     monto: Number(p.monto ?? 0),
     moneda: String(p.moneda ?? "usd"),
@@ -164,6 +137,7 @@ export async function enviarAvisoRevision(formData: FormData) {
 
   const { subject, html } = plantillaRevisionPagos({
     nombre: nombre || "cliente", marca, concepto, monto, moneda: "usd", desdeMes, hostedUrl,
+    textos: await textosPlantilla("revision", marca),
   });
   const copia = process.env.DUNNING_EMAIL_COPIA || "contable@turincondigital.com";
   let enviado = false;
@@ -211,17 +185,12 @@ export async function guardarConfigDunning(formData: FormData) {
   const activo = String(formData.get("activo")) === "1";
   const maxRec = Math.max(1, Math.min(10, Number(formData.get("maxRecordatorios")) || 3));
   const waDesde = Math.max(1, Math.min(10, Number(formData.get("whatsappDesdeIntento")) || 3));
-  const recargaMax = Math.max(0, Number(formData.get("recargaMontoMax")) || 15);
-  const leadtionMontos = String(formData.get("leadtionMontos") ?? "").trim() || "34,69,87,119,157";
-  const recargaPatron = String(formData.get("recargaPatron") ?? "").trim();
-
+  // Recargas y clasificación son reglas INTERNAS de la plataforma: no se editan desde aquí.
   await consulta(
     `update public.config_dunning
-        set activo = $1, max_recordatorios = $2, whatsapp_desde_intento = $3,
-            recarga_monto_max = $4, leadtion_montos = $5,
-            recarga_patron = coalesce(nullif($6, ''), recarga_patron)
+        set activo = $1, max_recordatorios = $2, whatsapp_desde_intento = $3
       where id = true`,
-    [activo, maxRec, waDesde, recargaMax, leadtionMontos, recargaPatron],
+    [activo, maxRec, waDesde],
   );
   await flash("Configuración guardada");
   revalidar();

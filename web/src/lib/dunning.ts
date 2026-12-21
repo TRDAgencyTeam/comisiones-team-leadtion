@@ -1,6 +1,7 @@
 import "server-only";
 import { consulta } from "@/lib/db";
 import { enviarEmail, emailConfigurado, plantillaCobroFallido, type MarcaCobro } from "@/lib/email";
+import { textosPlantilla } from "@/lib/plantillas-db";
 
 /**
  * Recuperación de cobros (dunning). Envía el correo de pago pendiente (marca Leadtion o
@@ -97,8 +98,9 @@ export async function dispararDunning(
 
   // 1) Correo (si hay destinatario, Resend configurado y no superamos el tope de avisos).
   if (email && emailConfigurado() && recordatorios < cfg.maxRecordatorios) {
+    const textos = await textosPlantilla(`cobro${nivel}`, marca);
     const { subject, html } = plantillaCobroFallido({
-      nombre, marca, nivel, conSoporte,
+      nombre, marca, nivel, conSoporte, textos,
       concepto: String(p.concepto ?? ""),
       monto: Number(p.monto ?? 0),
       moneda: String(p.moneda ?? "usd"),

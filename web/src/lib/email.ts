@@ -1,4 +1,5 @@
 import "server-only";
+import { DEFAULTS, clavePlantilla, renderCorreoCobro, type MarcaCobro as PlantMarca, type TextosPlantilla } from "@/lib/plantillas-correo";
 
 /**
  * Envío de correo transaccional vía Resend (API REST, sin SDK).
@@ -67,22 +68,11 @@ export function plantillaContratoFirma(d: { nombre: string; titulo: string; enla
 }
 
 /** Marca con la que sale el correo de cobro (según el servicio del cliente). */
-export type MarcaCobro = "leadtion" | "trd";
-
-const usdCobro = (n: number, moneda: string) =>
-  new Intl.NumberFormat("es-CO", { style: "currency", currency: (moneda || "usd").toUpperCase(), maximumFractionDigits: 2 }).format(n);
-
-const LOGO_LEADTION = `${BASE_URL}/brand/leadtion-logo-black.png`;
+export type MarcaCobro = PlantMarca;
 
 /**
- * Correo de RECUPERACIÓN de cobro (dunning): la tarjeta del cliente falló. Siempre con
- * tono AMIGABLE (un recordatorio, no un cobro agresivo). Cambia según:
- *  - `marca`: Leadtion (membresías/soporte, el cliente conoce Leadtion) o TRD Agency
- *    (planes de marketing, el cliente conoce TRD) → logo + voz distintos.
- *  - `nivel` (1/2/3): 1 primer recordatorio · 2 segundo aviso (puede pausarse) · 3 último.
- *  - `motivoTexto`: motivo suave del rechazo (opcional), ej. "parece que tu tarjeta no
- *    tiene fondos".
- * El botón lleva al enlace SEGURO de Stripe (nunca pedimos datos de tarjeta por correo).
+ * Correo de RECUPERACIÓN de cobro (nivel 1/2/3). El diseño es fijo por marca; el TEXTO
+ * viene de `textos` (editable en "Plantillas de correo"); sin él, el texto por defecto.
  */
 export function plantillaCobroFallido(d: {
   nombre: string;
@@ -94,119 +84,31 @@ export function plantillaCobroFallido(d: {
   moneda: string;
   hostedUrl: string | null;
   motivoTexto?: string | null;
+  textos?: TextosPlantilla;
 }): { subject: string; html: string } {
-  const primer = d.nombre.trim().split(/\s+/)[0] || d.nombre;
-  const montoTxt = d.monto > 0 ? usdCobro(d.monto, d.moneda) : null;
-  const esLeadtion = d.marca === "leadtion";
-  const marcaNombre = esLeadtion ? "Leadtion" : "TRD Agency";
-  const logo = esLeadtion ? LOGO_LEADTION : LOGO_EMAIL;
-  // Cómo nos referimos a lo que el cliente tiene con nosotros, según la marca.
-  const elServicio = esLeadtion ? "tu servicio de Leadtion" : "tus servicios con TRD Agency";
-  // Limpia la descripción cruda de Stripe: quita "1 × " y "(at $197.00 / month)".
-  const concepto = (d.concepto || "")
-    .replace(/^\s*\d+\s*[×x]\s*/i, "")
-    .replace(/\s*\(\s*at\s+\$?[\d.,]+\s*\/\s*\w+\s*\)\s*$/i, "")
-    .trim();
-  const refPago = [concepto || null, montoTxt ? `por ${montoTxt}` : null].filter(Boolean).join(" ");
-
-  const nivelTxt: Record<1 | 2 | 3, { etiqueta: string; subject: string; mensaje: string }> = {
-    1: {
-      etiqueta: "Recordatorio de pago",
-      subject: `Recordatorio de pago · ${marcaNombre}`,
-      mensaje: esLeadtion
-        ? `Te escribimos para informarte que no fue posible procesar el pago${refPago ? ` de <b>${refPago}</b>` : ""}. Para evitar cualquier interrupción en ${elServicio}, por favor actualiza tu método de pago en el siguiente enlace.`
-        : `Te escribimos para informarte que no fue posible procesar el pago${refPago ? ` de <b>${refPago}</b>` : ""}. Para evitar cualquier interrupción en ${elServicio} —y la generación de intereses de mora por el pago pendiente—, por favor actualiza tu método de pago en el siguiente enlace.`,
-    },
-    2: {
-      etiqueta: "Segundo recordatorio",
-      subject: `Segundo recordatorio · pago pendiente · ${marcaNombre}`,
-      mensaje: esLeadtion
-        ? `Queremos recordarte que aún no hemos podido procesar el pago${refPago ? ` de <b>${refPago}</b>` : ""}. Para evitar la suspensión de ${elServicio}, te pedimos actualizar tu método de pago a la mayor brevedad.`
-        : `Queremos recordarte que aún no hemos podido procesar el pago${refPago ? ` de <b>${refPago}</b>` : ""}. Para evitar la suspensión de ${elServicio}, te pedimos actualizar tu método de pago a la mayor brevedad. Ten en cuenta que, de mantenerse el pago pendiente, se generarán intereses de mora que se sumarán al valor adeudado.`,
-    },
-    3: {
-      etiqueta: "Último recordatorio",
-      subject: `Último recordatorio · pago pendiente · ${marcaNombre}`,
-      mensaje: esLeadtion
-        ? `Este es el último recordatorio sobre el pago pendiente${refPago ? ` de <b>${refPago}</b>` : ""}. Si no se regulariza en los próximos días, se suspenderá el acceso a ${elServicio} y, de continuar sin pago, la cuenta podría desactivarse, con la consiguiente pérdida del proceso y de la información almacenada en ella. Queremos evitar que eso ocurra: puedes actualizar tu método de pago en el siguiente enlace. Si ya realizaste el pago o tienes algún inconveniente, por favor contáctanos.`
-        : `Este es el último recordatorio sobre el pago pendiente${refPago ? ` de <b>${refPago}</b>` : ""}. Si no se regulariza en los próximos días, se suspenderá el acceso a ${elServicio} y se aplicarán los intereses de mora correspondientes sobre el saldo pendiente. Para evitarlo, actualiza tu método de pago en el siguiente enlace. Si ya realizaste el pago o tienes algún inconveniente, por favor contáctanos.`,
-    },
-  };
-  const nv = nivelTxt[d.nivel];
-  const subject = nv.subject;
-
-  const motivoLinea = d.motivoTexto
-    ? `<p style="font-size:14px;color:#586274;background:#f6f6f9;border-left:3px solid #d0d0dc;border-radius:6px;padding:10px 14px;margin:16px 0">Motivo informado: ${d.motivoTexto}.</p>`
-    : "";
-
-  const colorBtn = esLeadtion ? "#6d5ac0" : "#141320";
-  const boton = d.hostedUrl
-    ? `<div style="text-align:center;margin:24px 0">
-         <a href="${d.hostedUrl}" style="display:inline-block;background:${colorBtn};color:#fff;text-decoration:none;font-weight:700;padding:14px 28px;border-radius:10px;font-size:15px">Actualizar método de pago</a>
-       </div>
-       <p style="font-size:12px;color:#8a8a9a;text-align:center">Pago seguro gestionado por Stripe. No compartas este enlace.</p>`
-    : `<p style="font-size:14px;color:#586274">Por favor responde este correo y con gusto te ayudamos a actualizar tu método de pago.</p>`;
-
-  const html = `
-  <div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;color:#141922">
-    <img src="${logo}" alt="${marcaNombre}" height="38" style="height:38px;margin-bottom:14px" />
-    <p style="font-size:12px;letter-spacing:.4px;color:#9a9ab0;text-transform:uppercase;margin:0 0 10px">${nv.etiqueta}</p>
-    <p style="font-size:15px;line-height:1.6">Hola ${primer},</p>
-    <p style="font-size:15px;line-height:1.6">${nv.mensaje}</p>
-    ${motivoLinea}
-    ${boton}
-    <p style="font-size:13px;color:#586274;margin-top:16px">Si ya realizaste el pago, puedes ignorar este mensaje. Para cualquier consulta, escríbenos a <a href="mailto:${REPLY_TO}" style="color:#2e2a6e">${REPLY_TO}</a>.</p>
-    <p style="font-size:14px;margin-top:16px">Saludos,<br/><strong>Equipo ${marcaNombre}</strong></p>
-  </div>`;
-  return { subject, html };
+  const t = d.textos ?? DEFAULTS[clavePlantilla(`cobro${d.nivel}`, d.marca)]!;
+  return renderCorreoCobro(t, {
+    nombre: d.nombre, marca: d.marca, concepto: d.concepto, monto: d.monto, moneda: d.moneda,
+    hostedUrl: d.hostedUrl, motivoTexto: d.motivoTexto ?? null, correoContacto: REPLY_TO, baseUrl: BASE_URL,
+  });
 }
 
-/**
- * Correo de REVISIÓN de pagos: distinto al recordatorio normal. Para clientes cuyos
- * pagos vienen fallando desde hace meses (p. ej. desde octubre). Informa de forma
- * profesional que se detectaron errores desde `desdeMes` y pide su intervención.
- */
+/** Correo de REVISIÓN de pagos (pagos fallando desde hace meses). Texto editable igual que el anterior. */
 export function plantillaRevisionPagos(d: {
   nombre: string;
   marca: MarcaCobro;
   concepto: string;
   monto: number;
   moneda: string;
-  desdeMes: string;       // texto libre: "octubre", "octubre de 2025"…
+  desdeMes: string;
   hostedUrl: string | null;
+  textos?: TextosPlantilla;
 }): { subject: string; html: string } {
-  const primer = d.nombre.trim().split(/\s+/)[0] || d.nombre;
-  const montoTxt = d.monto > 0 ? usdCobro(d.monto, d.moneda) : null;
-  const esLeadtion = d.marca === "leadtion";
-  const marcaNombre = esLeadtion ? "Leadtion" : "TRD Agency";
-  const logo = esLeadtion ? LOGO_LEADTION : LOGO_EMAIL;
-  const elServicio = esLeadtion ? "tu servicio de Leadtion" : "tus servicios con TRD Agency";
-  const concepto = (d.concepto || "")
-    .replace(/^\s*\d+\s*[×x]\s*/i, "")
-    .replace(/\s*\(\s*at\s+\$?[\d.,]+\s*\/\s*\w+\s*\)\s*$/i, "")
-    .trim();
-  const refPago = concepto || null;
-
-  const subject = `Revisión de tu cuenta · pagos pendientes desde ${d.desdeMes} · ${marcaNombre}`;
-  const colorBtn = esLeadtion ? "#6d5ac0" : "#141320";
-  const boton = d.hostedUrl
-    ? `<div style="text-align:center;margin:24px 0">
-         <a href="${d.hostedUrl}" style="display:inline-block;background:${colorBtn};color:#fff;text-decoration:none;font-weight:700;padding:14px 28px;border-radius:10px;font-size:15px">Pagar ahora</a>
-       </div>
-       <p style="font-size:12px;color:#8a8a9a;text-align:center">Pago seguro gestionado por Stripe. No compartas este enlace.</p>`
-    : `<p style="font-size:14px;color:#586274">Para regularizar tu cuenta, por favor responde a este correo o escríbenos a <a href="mailto:${REPLY_TO}" style="color:#2e2a6e">${REPLY_TO}</a> y te acompañamos en el proceso.</p>`;
-
-  const html = `
-  <div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;color:#141922">
-    <img src="${logo}" alt="${marcaNombre}" height="38" style="height:38px;margin-bottom:14px" />
-    <p style="font-size:12px;letter-spacing:.4px;color:#9a9ab0;text-transform:uppercase;margin:0 0 10px">Revisión de pagos</p>
-    <p style="font-size:15px;line-height:1.6">Hola ${primer},</p>
-    <p style="font-size:15px;line-height:1.6">Al revisar tu cuenta, notamos que los pagos${refPago ? ` de <b>${refPago}</b>` : ""} presentan errores desde <b>${d.desdeMes}</b> y no se han podido procesar${montoTxt ? `, con un total pendiente de <b>${montoTxt}</b>` : ""}. Para poder mantener ${elServicio} y evitar inconvenientes con tu cuenta, necesitamos de tu intervención para regularizar los pagos pendientes.</p>
-    ${boton}
-    <p style="font-size:13px;color:#586274;margin-top:16px">Si ya realizaste el pago o consideras que se trata de un error, por favor escríbenos a <a href="mailto:${REPLY_TO}" style="color:#2e2a6e">${REPLY_TO}</a> y lo revisamos juntos.</p>
-    <p style="font-size:14px;margin-top:16px">Saludos,<br/><strong>Equipo ${marcaNombre}</strong></p>
-  </div>`;
-  return { subject, html };
+  const t = d.textos ?? DEFAULTS[clavePlantilla("revision", d.marca)]!;
+  return renderCorreoCobro(t, {
+    nombre: d.nombre, marca: d.marca, concepto: d.concepto, monto: d.monto, moneda: d.moneda,
+    hostedUrl: d.hostedUrl, desde: d.desdeMes, correoContacto: REPLY_TO, baseUrl: BASE_URL,
+  });
 }
 
 export async function enviarEmail({ to, subject, html, replyTo, bcc }: CorreoParams): Promise<void> {
