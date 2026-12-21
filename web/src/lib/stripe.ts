@@ -193,6 +193,36 @@ export interface SuscripcionStripe {
   cancelAtPeriodEnd: boolean;
 }
 
+export interface CustomerStripe {
+  customerId: string;
+  email: string | null;
+  nombre: string | null;
+}
+
+/**
+ * Lista TODOS los customers de Stripe (tengan o no suscripción). Necesario porque
+ * muchos clientes (agencia, pagos por factura única como Alejandro Méndez) existen
+ * como customer pero NO tienen suscripción, así que no salen en `listarSuscripciones`.
+ */
+export async function listarCustomers(limite = 100): Promise<CustomerStripe[]> {
+  const s = getStripe();
+  const out: CustomerStripe[] = [];
+  let startingAfter: string | undefined;
+  for (let pagina = 0; pagina < 10; pagina++) { // tope de seguridad (hasta 1000)
+    const res = await s.customers.list({
+      limit: Math.min(limite, 100),
+      ...(startingAfter ? { starting_after: startingAfter } : {}),
+    });
+    for (const c of res.data) {
+      if ("deleted" in c && c.deleted) continue;
+      out.push({ customerId: c.id, email: c.email ?? null, nombre: c.name ?? null });
+    }
+    if (!res.has_more) break;
+    startingAfter = res.data.at(-1)?.id;
+  }
+  return out;
+}
+
 const intervaloAMes = (interval: string | undefined, count: number | undefined): number => {
   const n = count && count > 0 ? count : 1;
   if (interval === "year") return 1 / (12 * n);

@@ -13,6 +13,7 @@ const usd = (n: number) => new Intl.NumberFormat("es-CO", { style: "currency", c
 const ESTADO_STRIPE: Record<string, string> = {
   active: "Activa", past_due: "En mora", unpaid: "Sin pagar", trialing: "Prueba",
   paused: "Pausada", canceled: "Cancelada", incomplete: "Incompleta", scheduled: "Programada",
+  sin_sub: "sin suscripción",
 };
 const TIPO_LT: Record<TipoLeadtion, { label: string; clase: string }> = {
   ok: { label: "OK", clase: "ok" },

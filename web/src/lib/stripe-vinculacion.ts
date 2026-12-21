@@ -1,6 +1,6 @@
 import "server-only";
 import { consulta } from "@/lib/db";
-import { listarSuscripciones, mejorCliente, datosCustomer, stripeConfigurado } from "@/lib/stripe";
+import { listarSuscripciones, listarCustomers, mejorCliente, datosCustomer, stripeConfigurado } from "@/lib/stripe";
 
 /**
  * AUTO-VINCULACIÓN Stripe ↔ plataforma (solo lectura de Stripe; nunca cobra).
@@ -53,6 +53,22 @@ async function directorioStripe() {
       if ((s.montoMensualUsd ?? 0) > cur.monto) cur.monto = s.montoMensualUsd ?? 0;
       if (cur.estado !== "active" && s.estado === "active") cur.estado = s.estado;
     }
+  }
+  // Añade TODOS los customers (incl. los que NO tienen suscripción: agencia, pagos
+  // por factura única como Alejandro Méndez). Sin esto el desplegable solo mostraba
+  // las pocas cuentas con suscripción activa.
+  try {
+    const custs = await listarCustomers();
+    for (const c of custs) {
+      const cur = porCustomer.get(c.customerId);
+      if (!cur) porCustomer.set(c.customerId, { customerId: c.customerId, email: c.email, nombre: c.nombre, monto: 0, estado: "sin_sub" });
+      else {
+        if (!cur.email && c.email) cur.email = c.email;
+        if (!cur.nombre && c.nombre) cur.nombre = c.nombre;
+      }
+    }
+  } catch {
+    // si falla el listado de customers, seguimos con lo de suscripciones
   }
   return porCustomer;
 }
