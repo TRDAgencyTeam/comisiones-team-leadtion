@@ -1620,6 +1620,13 @@ input[type="month"]::-webkit-calendar-picker-indicator { cursor: pointer; }
 .cf-item .cf-item-detalle { grid-column: 1 / -1; width: 100%; font-size: 0.86rem; }
 .cf-item .cf-item-detalle::placeholder { color: var(--muted); opacity: 0.8; }
 .srv-pop-det { display: block; font-size: 0.78rem; color: var(--muted); margin: -3px 0 5px; padding-left: 2px; line-height: 1.25; }
+.sync-stripe { margin: 2px 0 12px; }
+.sync-stripe-res { margin-top: 10px; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--card); }
+.sync-stripe-h { margin: 0 0 6px; font-size: 0.9rem; }
+.sync-stripe-res ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.sync-stripe-res li { display: flex; justify-content: space-between; gap: 12px; font-size: 0.86rem; padding: 3px 0; border-top: 1px solid var(--border); }
+.sync-stripe-res li.ok { color: var(--text); }
+.sync-stripe-res li .nota { color: var(--muted); font-size: 0.8rem; text-align: right; }
 .cf-additem { align-self: flex-start; background: var(--accent-soft); color: var(--accent); border: none; border-radius: 10px; padding: 8px 14px; font-weight: 700; font-size: 0.82rem; cursor: pointer; font-family: inherit; }
 
 /* Modal Nuevo cliente / egreso */

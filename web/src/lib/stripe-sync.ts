@@ -2,7 +2,7 @@ import "server-only";
 import type Stripe from "stripe";
 import { consulta } from "@/lib/db";
 import { hoyISO } from "@/lib/fecha";
-import { emparejarCliente, datosCustomer, getStripe } from "@/lib/stripe";
+import { emparejarCliente, datosCustomer, getStripe, stripeConfigurado, pagosRealesCliente } from "@/lib/stripe";
 import { configDunning } from "@/lib/dunning";
 
 /** Descripción del cobro en Stripe (línea del invoice o descripción general). */
@@ -313,4 +313,78 @@ export async function onSuscripcionCambio(sub: Stripe.Subscription): Promise<voi
       where stripe_subscription_id = $1`,
     [subId, estado],
   );
+}
+
+export interface FilaSync { facturaId: number; nombre: string; facturado: number; pagoStripe: number | null; marcada: boolean; nota: string }
+export interface ResultadoSyncPagos { revisadas: number; marcadas: number; detalle: FilaSync[] }
+
+/**
+ * RECONCILIACIÓN (bajo demanda): lee los pagos reales de Stripe del mes y marca como
+ * "pagado" las facturas LLC/USD pendientes cuyo cliente YA pagó en Stripe ese mes (monto
+ * ≈ el facturado). Complementa el webhook (que actúa en vivo para pagos futuros): sirve
+ * para clientes que ya pagaron antes de activar el webhook, o para re-sincronizar.
+ * Solo LEE de Stripe y marca pagado en la plataforma; nunca cobra ni toca Stripe.
+ */
+export async function sincronizarPagosStripe(mes: string): Promise<ResultadoSyncPagos> {
+  if (!stripeConfigurado() || !/^\d{4}-\d{2}$/.test(mes)) return { revisadas: 0, marcadas: 0, detalle: [] };
+  const facturas = await consulta(
+    `select f.id, f.facturado::float facturado, c.stripe_customer_id, c.email, c.nombre
+       from public.factura_mensual f
+       join public.clientes c on c.id = f.cliente_id
+      where to_char(f.mes,'YYYY-MM') = $1
+        and f.entidad = 'LLC'
+        and f.estado in ('por_facturar','facturado','por_confirmar')
+        and coalesce(f.facturado,0) > 0
+        and c.stripe_customer_id is not null
+      order by c.nombre`,
+    [mes],
+  );
+  const cfg = await configDunning();
+  const hoy = hoyISO();
+  const detalle: FilaSync[] = [];
+  let marcadas = 0;
+
+  for (const f of facturas as Record<string, unknown>[]) {
+    const facturaId = Number(f.id);
+    const nombre = String(f.nombre ?? "—");
+    const facturado = Number(f.facturado ?? 0);
+    const customerId = String(f.stripe_customer_id);
+    const email = (f.email as string) ?? null;
+    let pagoStripe: number | null = null;
+    let marcada = false;
+    let nota = "";
+    try {
+      const { meses } = await pagosRealesCliente(customerId, cfg.recargaMontoMax, cfg.recargaPatron, email);
+      const pm = meses.find((m) => m.mes === mes);
+      if (!pm) {
+        nota = "sin pago en Stripe este mes";
+      } else {
+        pagoStripe = pm.monto;
+        const tol = Math.max(2, facturado * 0.03); // tolerancia por comisiones/redondeo
+        if (Math.abs(pm.monto - facturado) <= tol) {
+          await consulta(
+            `update public.factura_mensual
+                set estado = 'pagado',
+                    fecha_pago = coalesce(fecha_pago, $2::date),
+                    fecha_factura = coalesce(fecha_factura, $2::date),
+                    stripe_status = 'paid',
+                    medio = coalesce(medio, 'stripe'),
+                    actualizado_en = now()
+              where id = $1`,
+            [facturaId, hoy],
+          );
+          marcada = true;
+          marcadas++;
+          nota = "pagada en Stripe";
+        } else {
+          nota = `Stripe $${pm.monto} ≠ factura $${facturado} (revisar)`;
+        }
+      }
+    } catch {
+      nota = "error leyendo Stripe";
+    }
+    detalle.push({ facturaId, nombre, facturado, pagoStripe, marcada, nota });
+  }
+
+  return { revisadas: (facturas as unknown[]).length, marcadas, detalle };
 }

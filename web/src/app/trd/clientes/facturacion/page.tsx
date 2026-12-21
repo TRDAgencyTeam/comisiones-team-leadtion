@@ -13,6 +13,7 @@ import { NuevoClienteModal } from "@/components/NuevoClienteModal";
 import { MovimientoModal } from "@/components/MovimientoModal";
 import { eliminarFactura, eliminarIngreso } from "../acciones";
 import { MultaMoraModal } from "@/components/MultaMoraModal";
+import { SyncStripePagos } from "@/components/SyncStripePagos";
 import { InfoTip } from "@/components/InfoTip";
 import { mesHoyISO, hoyISO } from "@/lib/fecha";
 import { IconoBorrar } from "@/components/Iconos";
@@ -197,6 +198,7 @@ export default async function FacturacionPage({ searchParams }: { searchParams: 
           <NuevoClienteModal mes={mes} tasa={v.tasa} catalogo={catalogo} afiliados={opciones.afiliados} colaboradores={opciones.colaboradores} comerciales={comerciales} clientes={clientes} />
         </div>
       </div>
+      <SyncStripePagos mes={mes} />
       <Tabla filas={recLLC} tasa={v.tasa} entidad="LLC" lineas={lineas} hoy={hoy} />
 
       <div className="cf-sec-head" id="sec-col"><h2>Clientes recurrentes · Colombia (COP) <span className="count">{recCOL.length}</span></h2></div>
