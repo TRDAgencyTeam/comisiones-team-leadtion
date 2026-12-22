@@ -15,6 +15,7 @@ export function ghlConfigurado(): boolean {
 export async function ghlFetch(
   path: string,
   init: RequestInit = {},
+  version: string = VERSION,
 ): Promise<{ status: number; ok: boolean; body: unknown }> {
   const token = process.env.GHL_API_TOKEN;
   if (!token) return { status: 0, ok: false, body: { error: "GHL_API_TOKEN no configurado" } };
@@ -24,7 +25,7 @@ export async function ghlFetch(
       ...init,
       headers: {
         Authorization: `Bearer ${token}`,
-        Version: VERSION,
+        Version: version,
         Accept: "application/json",
         ...(init.headers || {}),
       },
@@ -48,12 +49,23 @@ export interface LocationGhl {
   name: string;
 }
 
+export interface SondaWallet {
+  nombre: string;
+  metodo: string;
+  path: string;
+  status: number;
+  ok: boolean;
+  resumen: string;
+  claves: string[];
+}
+
 export interface DiagnosticoGhl {
   configurado: boolean;
   companyId: string | null;
   intentos: { nombre: string; path: string; status: number; ok: boolean; resumen: string }[];
   locations?: LocationGhl[];
   detalle?: { id: string; nombre: string; status: number; ok: boolean; claves: string[]; pistasWhatsapp: string };
+  wallet?: SondaWallet[];
 }
 
 /**
@@ -108,5 +120,53 @@ export async function diagnosticoGhl(): Promise<DiagnosticoGhl> {
     detalle = { id: l0.id, nombre: l0.name, status: r.status, ok: r.ok, claves, pistasWhatsapp };
   }
 
-  return { configurado, companyId, intentos, locations, detalle };
+  // Sonda WALLET v3 (scope wallet.readonly): aquí vive el ledger real de cobros de GHL.
+  // Si el token no tiene el scope, GHL responde 401/403 diciéndolo: eso confirma que el
+  // endpoint existe y qué scope activar. Usa Version: v3 (distinta a la de locations).
+  const wallet: SondaWallet[] = [];
+  const resumenDe = (b: unknown): { resumen: string; claves: string[] } => {
+    if (b && typeof b === "object") {
+      const obj = b as Record<string, unknown>;
+      const claves = Object.keys(obj);
+      // Si trae transactions, cuenta y muestra claves del primer item.
+      if (Array.isArray(obj.transactions)) {
+        const arr = obj.transactions as Record<string, unknown>[];
+        const itemKeys = arr[0] ? Object.keys(arr[0]) : [];
+        return { resumen: `${arr.length} transacciones · claves item: ${itemKeys.join(", ") || "(vacío)"}`, claves };
+      }
+      return { resumen: JSON.stringify(obj).slice(0, 500), claves };
+    }
+    return { resumen: typeof b === "string" ? b.slice(0, 500) : String(b), claves: [] };
+  };
+
+  // 1) Saldo de la wallet de agencia (GET, sin locationId = wallet de agencia).
+  {
+    const r = await ghlFetch(`/wallet/balance`, {}, "v3");
+    const { resumen, claves } = resumenDe(r.body);
+    wallet.push({ nombre: "Saldo wallet agencia", metodo: "GET", path: "/wallet/balance", status: r.status, ok: r.ok, resumen, claves });
+  }
+
+  // 2) Ledger de transacciones de los últimos 60 días (POST, agencia completa).
+  {
+    const hasta = new Date();
+    const desde = new Date(hasta.getTime() - 60 * 24 * 60 * 60 * 1000);
+    const r = await ghlFetch(
+      `/wallet/transactions`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          skip: 0,
+          limit: 20,
+          filters: { settlementTime: { from: desde.toISOString(), to: hasta.toISOString() } },
+          timezone: "America/Bogota",
+        }),
+      },
+      "v3",
+    );
+    const { resumen, claves } = resumenDe(r.body);
+    wallet.push({ nombre: "Ledger transacciones (60d)", metodo: "POST", path: "/wallet/transactions", status: r.status, ok: r.ok, resumen, claves });
+  }
+
+  return { configurado, companyId, intentos, locations, detalle, wallet };
 }

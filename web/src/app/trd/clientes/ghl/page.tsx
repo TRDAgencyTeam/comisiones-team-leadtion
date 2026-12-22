@@ -55,6 +55,35 @@ export default async function Page() {
             </div>
           )}
 
+          {d.wallet && d.wallet.length > 0 && (
+            <>
+              <div className="cf-sec-head" style={{ marginTop: 20 }}>
+                <h2>Sonda Wallet v3 <span className="count">scope wallet.readonly</span></h2>
+              </div>
+              <p className="cf-nota" style={{ marginTop: 0 }}>
+                Aquí vive el <b>ledger real de cobros de GHL</b> (débitos de WhatsApp, SMS, teléfono, por subcuenta).
+                Si el status es <code>401/403</code>, el endpoint existe pero al token le falta el scope <code>wallet.readonly</code>
+                — se agrega en GHL al editar el Private Integration Token.
+              </p>
+              <div className="cf-table-wrap">
+                <table className="cf-table" style={{ minWidth: 0 }}>
+                  <thead>
+                    <tr><th>Sonda</th><th>Status</th><th>Resultado</th></tr>
+                  </thead>
+                  <tbody>
+                    {d.wallet.map((w, i) => (
+                      <tr key={i} className={w.ok ? "" : "conc-warn"}>
+                        <td className="nom">{w.nombre}<br /><span style={{ fontFamily: "var(--mono, monospace)", fontSize: 11 }}>{w.metodo} {w.path}</span></td>
+                        <td>{w.status || "—"} {w.ok ? "✓" : "✗"}</td>
+                        <td style={{ fontFamily: "var(--mono, monospace)", fontSize: 12, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{w.resumen}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+
           {d.locations && d.locations.length > 0 && (
             <>
               <div className="cf-sec-head" style={{ marginTop: 20 }}>
