@@ -427,6 +427,11 @@ export async function resumenDelMes(mes: string): Promise<ResumenMes> {
   };
 }
 
+/** "Sandra Guerra PA", "Sandra Guerra (Reactivación)", "Wilmar Sosa LLC" → misma persona. */
+export const claveCliente = (n: string) =>
+  n.replace(/\([^)]*\)/g, " ").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/\b(llc|p\.?a\.?)(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
+
 interface LeadtionMes { leadtion: number; apiVendida: number; apiVendidaCuentas: number }
 
 /**
@@ -434,24 +439,40 @@ interface LeadtionMes { leadtion: number; apiVendida: number; apiVendidaCuentas:
  * - API WhatsApp vendida: INGRESO BRUTO ($12/cuenta) de las cuentas vendida activas.
  *   Su costo ($10 c/u) va en el egreso "API WhatsApp", no neteado aquí.
  * - MEMBRESÍAS + SOPORTE (licencias): estándar + con soporte de todas las cuentas
- *   activas. Es EXACTAMENTE el dato del dashboard de Membresías. NO incluye servicios
+ *   activas. Es el dato del dashboard de Membresías, menos las membresías que ya van
+ *   dentro de una factura del mes. NO incluye servicios
  *   (Agente IA / Reactivación): esos se facturan por la LLC y ya están en la
  *   Facturación del mes (contarlos aquí duplicaría).
  * Es foto de HOY: solo vale para el mes en curso (o el que acaba de cerrar).
  */
 async function leadtionEnVivo(mes: string): Promise<LeadtionMes> {
-  const [av, lineas] = await Promise.all([
+  const [av, lineas, facturadas] = await Promise.all([
     consulta(
       `select coalesce(sum(api_valor) filter (where api_estado='vendida' and estado_actual='activo' and es_leadtion),0)::float ing,
               count(*) filter (where api_estado='vendida' and estado_actual='activo' and es_leadtion)::int n
          from public.clientes`,
     ),
     proyeccionLeadtionMes(mes.slice(0, 7)),
+    // Membresías que YA van dentro de una factura del mes (ej. Wilmar): ese dinero entra
+    // por la factura, así que se descuenta de la proyección para no contarlo dos veces.
+    consulta(
+      `select f.cliente_id, f.cliente_nombre, sum(i.monto)::float monto
+         from public.factura_item i join public.factura_mensual f on f.id = i.factura_id
+        where f.mes = $1 and coalesce(f.estado,'') <> 'anulado' and i.servicio_clave = 'membresia' and i.monto > 0
+        group by f.cliente_id, f.cliente_nombre`,
+      [primerDiaMes(mes)],
+    ),
   ]);
+  const licencias = lineas.filter((l) => l.categoria === "estandar" || l.categoria === "soporte");
+  let yaFacturado = 0;
+  for (const f of facturadas as Record<string, unknown>[]) {
+    const l = licencias.find((x) => f.cliente_id != null ? x.clienteId === Number(f.cliente_id) : claveCliente(x.nombre) === claveCliente(String(f.cliente_nombre ?? "")));
+    if (l) yaFacturado += Math.min(l.valor, Number(f.monto));
+  }
   const ing = Number((av[0] as Record<string, unknown>)?.ing ?? 0);
   const apiVendidaCuentas = Number((av[0] as Record<string, unknown>)?.n ?? 0);
   return {
-    leadtion: r2(lineas.filter((l) => l.categoria === "estandar" || l.categoria === "soporte").reduce((s, l) => s + l.valor, 0)),
+    leadtion: r2(licencias.reduce((s, l) => s + l.valor, 0) - yaFacturado),
     apiVendida: r2(ing), // ingreso bruto ($12 c/u); el costo $10 va en el egreso "API WhatsApp"
     apiVendidaCuentas,
   };

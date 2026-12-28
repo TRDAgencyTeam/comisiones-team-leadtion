@@ -25,7 +25,7 @@ function textoMeses(ms: string[]): string {
   if (ms.length === 1) return mesCorto(ms[0]!);
   return seguidos ? `${mesCorto(ms[0]!)}–${mesCorto(ms.at(-1)!)}` : ms.map(mesCorto).join(", ");
 }
-const areaLabel = (a: string) => AREAS.find((x) => x.value === a)?.label.split("— ")[1] ?? (a === "FL" ? "Freelance" : a);
+const areaLabel = (a: string) => AREAS.find((x) => x.value === a)?.label.split("— ")[1] ?? (a === "FL" ? "Freelance" : a === "—" ? "Sin área registrada" : a);
 
 function BarrasMes({ datos }: { datos: InformeData["mensual"] }) {
   const max = Math.max(1, ...datos.map((d) => Math.max(d.ingresos, d.egresos)));
@@ -139,8 +139,8 @@ export default async function InformePage({ searchParams }: { searchParams: Prom
   const totHerr = e.herramientas.reduce((s, h) => s + h.usd, 0);
   const mesesHerr = new Set(e.herramientas.flatMap((h) => h.meses)).size;
   const sin = e.sinDesglose;
-  const notaSin = sin.total > 0
-    ? <p className="inf-nota">De {textoMeses(sin.meses)} los gastos fijos están registrados como un solo valor por mes ({usd(sin.total)} en total). La nómina, las herramientas, los operativos y el crédito de esos meses están ahí adentro, sin nombres; el detalle de esta sección cubre solo los meses siguientes.</p>
+  const notaSin = e.reconstruidos.length > 0
+    ? <p className="inf-nota">{textoMeses(e.reconstruidos)}: el total de cada mes es el del cuadro oficial. La nómina sale del registro contable (REG); herramientas, operativos y crédito son aproximados, según la lista de gastos fijos del Excel. Lo que no coincide queda en &quot;Diferencia sin detalle&quot; ({usd2(sin.total)}).</p>
     : null;
   const totalCaja = e.caja.reduce((s, c) => s + c.usd, 0) + d.resumen.diezmo;
   const redondeo = Math.round((d.resumen.inversiones - totalCaja) * 100) / 100;
@@ -369,7 +369,7 @@ export default async function InformePage({ searchParams }: { searchParams: Prom
                 ))}
               </Sub>
             )}
-            {!sec.has("egresos") && !sec.has("nomina") && notaSin}
+            {!sec.has("egresos") && notaSin}
           </div>
         )}
 

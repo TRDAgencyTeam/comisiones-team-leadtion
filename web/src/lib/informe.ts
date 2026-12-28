@@ -2,7 +2,7 @@ import "server-only";
 import { consulta } from "@/lib/db";
 import { calcLLC, calcCOL } from "@/lib/facturacion-calc";
 import { primerDiaMes } from "@/lib/facturacion";
-import { resumenDelMes, type EgresoRow } from "@/lib/egresos";
+import { claveCliente, resumenDelMes, type EgresoRow } from "@/lib/egresos";
 import { parseMonto } from "@/lib/numero";
 
 /**
@@ -10,7 +10,9 @@ import { parseMonto } from "@/lib/numero";
  *
  * Fuente única de verdad = `resumenDelMes` (el cuadro oficial, que cuadra con el
  * Excel). REGLA: todo desglose tiene que sumar el total del que sale; lo que no se
- * puede repartir con datos reales se muestra como "sin desglose", nunca se estima.
+ * puede repartir con datos reales se muestra como "sin desglose". Única excepción,
+ * pedida por Mauro: los gastos de ene–ago 2026, que el Excel trae en un solo valor por
+ * mes, se detallan con `egreso_detalle_historico` y se marcan como aproximados.
  * Stripe NO suma: solo define qué facturas están pagadas (cobrado vs por cobrar).
  */
 
@@ -52,8 +54,10 @@ export interface PersonaMonto { nombre: string; monto: number; pagos: number; de
 export interface EgresosDetalle {
   /** Categoría × mes. Suma exactamente el total de egresos que afectan la utilidad. */
   matriz: { label: string; porMes: number[]; total: number; pct: number }[];
-  /** Gastos fijos importados del Excel como un solo valor por mes (sin nombres). */
+  /** Lo que el cuadro trae en un solo valor y el detalle no alcanza a explicar. */
   sinDesglose: { meses: string[]; total: number };
+  /** Meses cuyo detalle se reconstruyó (REG + listas del Excel), no salió de la plataforma. */
+  reconstruidos: string[];
   nomina: (GastoItem & { area: string })[];
   nominaArea: { area: string; personas: number; usd: number }[];
   herramientas: GastoItem[];
@@ -172,14 +176,9 @@ function lineasDeFactura(f: Fila, items: Fila[] | undefined): LineaInf[] {
   return [{ clave, nombre: VARIOS, peso: 1 }];
 }
 
-/** "Sandra Guerra PA", "Sandra Guerra (Reactivación)", "Wilmar Sosa LLC" → misma persona. */
-const claveCliente = (n: string) =>
-  n.replace(/\([^)]*\)/g, " ").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
-    .replace(/\b(llc|p\.?a\.?)(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
-
 /* ───────────────────────────── Egresos ───────────────────────────── */
 
-const G_SIN = "Gastos fijos sin desglose (Excel)";
+const G_SIN = "Diferencia sin detalle (cuadro)";
 /** Categoría del informe para un egreso que afecta la utilidad. */
 function grupoEgreso(categoria: string | null, subcategoria: string | null): string {
   const en = (v: string | null, arr: string[]) => arr.includes(v ?? "");
@@ -197,9 +196,10 @@ function grupoEgreso(categoria: string | null, subcategoria: string | null): str
 /** Une los gastos variables que cambian de nombre cada mes ("Weglot / M.Totalhealth"). */
 const FAMILIA: [RegExp, string][] = [
   [/^gastos variables del mes/i, "Gastos variables sin desglose (Excel)"],
+  [/bomberos/i, "Videos y gráficos de apoyo (bomberos)"],
   [/representaci[oó]n/i, "Gastos de representación"], [/grabaci[oó]n/i, "Grabación de contenido (tercerizada)"],
   [/publicidad leadtion/i, "Publicidad Leadtion"], [/weglot/i, "Weglot (traductor)"], [/google flow/i, "Google Flow (créditos)"],
-  [/dominio/i, "Compra y renovación de dominios"], [/clode|cloude|claude/i, "Claude (recargas)"], [/sowork/i, "Sowork (personas adicionales)"],
+  [/dominio/i, "Dominios y hosting (compras y renovaciones)"], [/clode|cloude|claude/i, "Claude (recargas)"], [/sowork/i, "Sowork (personas adicionales)"],
 ];
 const familiaVariable = (c: string) => FAMILIA.find(([re]) => re.test(c))?.[1] ?? c.trim();
 
@@ -207,6 +207,36 @@ const familiaLeadtion = (e: EgresoRow) =>
   e.categoria === "bono" ? "Bonos por reactivación de clientes" : "Comisión retiro de banco";
 
 type ConMes = EgresoRow;
+
+/**
+ * Cambia cada "Gastos Fijos" / "Gastos Variables del mes" del Excel por su detalle
+ * histórico. El total del mes NO cambia: lo que el detalle no explica (o explica de más)
+ * queda en una fila de diferencia. Las herramientas y la contadora que el cuadro tenía en
+ * variables pasan a su categoría real, para ver el costo del año en un solo renglón.
+ */
+function desglosarHistorico(filas: ConMes[], hist: Fila[]): { filas: ConMes[]; meses: string[] } {
+  const meses = new Set<string>();
+  const out = filas.flatMap((e) => {
+    const tipo = e.categoria === "fijo" && !e.subcategoria ? "fijo"
+      : e.categoria === "variable" && /^gastos variables del mes/i.test(e.concepto) ? "variable" : null;
+    const det = tipo ? hist.filter((h) => h.mes === e.mes && h.reemplaza === tipo) : [];
+    if (!det.length) return [e];
+    meses.add(e.mes);
+    const nuevas: ConMes[] = det.map((h) => {
+      const sub = String(h.subcategoria);
+      return {
+        ...e, id: -1, concepto: String(h.concepto), marca: (h.area as string) ?? null, valorUsd: Number(h.valor_usd),
+        valorCop: h.valor_cop != null ? Number(h.valor_cop) : null,
+        categoria: sub === "variable" ? "variable" : "fijo", subcategoria: sub === "variable" ? null : sub,
+      };
+    });
+    const dif = r2(e.valorUsd - nuevas.reduce((s, n) => s + n.valorUsd, 0));
+    if (dif) nuevas.push({ ...e, id: -1, concepto: G_SIN, valorUsd: dif, valorCop: null, categoria: "fijo", subcategoria: null });
+    return nuevas;
+  });
+  return { filas: out, meses: [...meses].sort() };
+}
+
 /** Agrupa egresos por nombre: meses en que se registró, total USD y COP. */
 function agrupar(filas: ConMes[], nombreDe: (e: ConMes) => string): GastoItem[] {
   const map = new Map<string, { nombre: string; meses: Set<string>; usd: number; cop: number; todosCop: boolean }>();
@@ -238,7 +268,11 @@ function sumarPersonas(rows: Fila[]): PersonaMonto[] {
   return rows.map((r) => ({ nombre: String(r.nombre ?? "Sin asignar"), monto: r2(Number(r.monto ?? 0)), pagos: Number(r.pagos ?? 0), detalle: (r.detalle as string) || undefined }));
 }
 
-async function detalleEgresos(egresos: ConMes[], caja: ConMes[], meses: string[], total: number, d1: string, d2: string): Promise<EgresosDetalle> {
+async function detalleEgresos(delCuadro: ConMes[], caja: ConMes[], meses: string[], total: number, d1: string, d2: string): Promise<EgresosDetalle> {
+  const hist = await consulta(
+    `select to_char(mes,'YYYY-MM') mes, reemplaza, subcategoria, concepto, area, valor_usd, valor_cop
+       from public.egreso_detalle_historico where mes >= $1 and mes <= $2 order by mes, id`, [d1, d2]);
+  const { filas: egresos, meses: reconstruidos } = desglosarHistorico(delCuadro, hist as Fila[]);
   const matrizMap = new Map<string, number[]>();
   for (const e of egresos) {
     const k = grupoEgreso(e.categoria, e.subcategoria);
@@ -289,6 +323,7 @@ async function detalleEgresos(egresos: ConMes[], caja: ConMes[], meses: string[]
   return {
     matriz,
     sinDesglose: { meses: [...new Set(sin.map((e) => e.mes))].sort(), total: suma(sin) },
+    reconstruidos,
     nomina,
     nominaArea: [...areas.entries()].map(([area, a]) => ({ area, personas: a.personas, usd: r2(a.usd) })).sort((a, b) => b.usd - a.usd),
     herramientas: agrupar(herrFilas, nombresHerramienta(herrFilas)),
