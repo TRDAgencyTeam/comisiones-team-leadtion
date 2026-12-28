@@ -10,6 +10,7 @@ import { RecurrenciaCard } from "@/components/RecurrenciaCard";
 import { TendenciaRecurrenciaCard } from "@/components/TendenciaRecurrenciaCard";
 import { CoberturaCard } from "@/components/CoberturaCard";
 import { coberturaPorNegocio } from "@/lib/cobertura";
+import { ExportarInforme } from "@/components/ExportarInforme";
 import { mesHoyISO } from "@/lib/fecha";
 
 export const metadata = { title: "Resumen del mes" };
@@ -93,6 +94,10 @@ export default async function ResumenPage({ searchParams }: { searchParams: Prom
   return (
     <main className="cf">
       <ClientesHeader mes={mes} activo="resumen" tasa={r.tasa} navMes />
+
+      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 10 }}>
+        <ExportarInforme mesActual={mes} />
+      </div>
 
       <div className="cf-kpis">
         <div className="cf-kpi hero">
