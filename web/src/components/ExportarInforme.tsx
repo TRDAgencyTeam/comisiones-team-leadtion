@@ -11,7 +11,11 @@ const SECCIONES_INI: Sec[] = [
   { key: "momento", label: "Servicios del momento (puntuales)", hint: "Leadtion y Agencia por separado", on: true },
   { key: "serv", label: "Servicios más vendidos", on: true },
   { key: "clientes", label: "Clientes", hint: "nuevos, cancelados, cuánto deja cada uno", on: true },
-  { key: "egresos", label: "Egresos por categoría", on: true },
+  { key: "egresos", label: "Egresos por categoría", hint: "mes a mes, con indicadores", on: true },
+  { key: "nomina", label: "Nómina por persona", hint: "cuánto costó cada uno y en qué meses", on: true },
+  { key: "herr", label: "Herramientas, operativos y crédito", hint: "costo y meses activos de cada uno", on: true },
+  { key: "oplead", label: "Operación Leadtion y comisiones", hint: "afiliados, comisiones por persona, API", on: true },
+  { key: "variables", label: "Gastos variables e inversiones", on: true },
   { key: "rentab", label: "Cuánto deja Leadtion vs Agencia", on: false },
 ];
 
