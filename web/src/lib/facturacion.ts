@@ -1,6 +1,7 @@
 import "server-only";
 import { consulta } from "@/lib/db";
 import { tasaDelMes } from "@/lib/fx";
+import { mejorCliente } from "@/lib/stripe";
 import { calcLLC, calcCOL, lineasDesdeTexto, type LineaServicio } from "@/lib/facturacion-calc";
 import type { ServicioCatalogo } from "@/lib/catalogo-tipos";
 import { mesHoyISO } from "@/lib/fecha";
@@ -165,7 +166,33 @@ export async function asegurarRecurrentesDelMes(mes: string): Promise<number> {
       where not exists (select 1 from public.factura_item x where x.factura_id = fnew.id)`,
     [primer, anterior],
   );
+  await enlazarRecurrentesSinCliente(primer);
   return res.length ?? 0;
+}
+
+/**
+ * Enlaza a su ficha las recurrentes USA del mes que quedaron SIN cliente_id porque el
+ * nombre no es idéntico ("Sandra Guerra PA" ↔ "Sandra Guerra"). Sin ese enlace, Stripe no
+ * puede marcarlas como pagadas. Solo con coincidencia única y cliente activo; lo dudoso
+ * queda como está. Va DESPUÉS de copiar las líneas, que se emparejan con el mes anterior.
+ */
+async function enlazarRecurrentesSinCliente(primer: string): Promise<void> {
+  const sueltas = (await consulta(
+    `select id, cliente_nombre from public.factura_mensual
+      where mes = $1 and entidad = 'LLC' and recurrente = true and cliente_id is null and estado <> 'anulado'`,
+    [primer],
+  )) as Record<string, unknown>[];
+  if (!sueltas.length) return;
+  const fichas = ((await consulta(`select id, nombre, estado_actual from public.clientes`)) as Record<string, unknown>[])
+    .map((c) => ({ id: Number(c.id), nombre: String(c.nombre), activo: c.estado_actual === "activo" }));
+  for (const f of sueltas) {
+    const hit = mejorCliente(String(f.cliente_nombre ?? ""), fichas);
+    if (!hit || !fichas.find((c) => c.id === hit.id)?.activo) continue;
+    await consulta(
+      `update public.factura_mensual set cliente_id = $2, actualizado_en = now() where id = $1 and cliente_id is null`,
+      [Number(f.id), hit.id],
+    );
+  }
 }
 
 /**

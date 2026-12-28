@@ -231,7 +231,7 @@ const intervaloAMes = (interval: string | undefined, count: number | undefined):
   return 1 / n; // month
 };
 
-export interface PagoRealMes { mes: string; monto: number; detalle: string }
+export interface PagoRealMes { mes: string; monto: number; detalle: string; cobros: number[] }
 
 /**
  * Reúne TODOS los cargos reales de un cliente, deduplicados por id, desde 3 fuentes:
@@ -315,7 +315,7 @@ export async function pagosRealesCliente(
   let recargaRe: RegExp | null = null;
   try { if (recargaPatron) recargaRe = new RegExp(recargaPatron, "i"); } catch { recargaRe = null; }
   const limpiar = (d: string) => d.replace(/^\s*\d+\s*[×x]\s*/i, "").replace(/\s*\(at\s+\$?[\d.,]+\s*\/\s*\w+\)/i, "").trim();
-  const porMes = new Map<string, { monto: number; conceptos: Set<string> }>();
+  const porMes = new Map<string, { monto: number; conceptos: Set<string>; cobros: number[] }>();
   let cargos: Stripe.Charge[];
   try {
     cargos = await cargosCrudosCliente(s, customerId, email);
@@ -330,13 +330,14 @@ export async function pagosRealesCliente(
     if (monto <= recargaMax) continue;                          // auto-recarga API ($10/$12)
     if (recargaRe && desc && recargaRe.test(desc.toLowerCase())) continue;
     const mes = new Date(ch.created * 1000).toISOString().slice(0, 7);
-    const cur = porMes.get(mes) ?? { monto: 0, conceptos: new Set<string>() };
+    const cur = porMes.get(mes) ?? { monto: 0, conceptos: new Set<string>(), cobros: [] };
     cur.monto += monto;
+    cur.cobros.push(monto);
     if (desc) cur.conceptos.add(limpiar(desc));
     porMes.set(mes, cur);
   }
   const meses = [...porMes.entries()]
-    .map(([mes, v]) => ({ mes, monto: Math.round(v.monto * 100) / 100, detalle: [...v.conceptos].join(", ") }))
+    .map(([mes, v]) => ({ mes, monto: Math.round(v.monto * 100) / 100, detalle: [...v.conceptos].join(", "), cobros: v.cobros }))
     .sort((a, b) => a.mes.localeCompare(b.mes));
   return { meses, total: Math.round(meses.reduce((t, m) => t + m.monto, 0) * 100) / 100 };
 }

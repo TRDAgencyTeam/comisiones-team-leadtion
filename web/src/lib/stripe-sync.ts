@@ -5,6 +5,7 @@ import { hoyISO } from "@/lib/fecha";
 import { emparejarCliente, datosCustomer, getStripe, stripeConfigurado, pagosRealesCliente } from "@/lib/stripe";
 import { configDunning } from "@/lib/dunning";
 import { crearAvisoConciliacion } from "@/lib/avisos";
+import { indiceMontoCercano, montoCoincide, tomarPago } from "@/lib/stripe-montos";
 
 /** Descripción del cobro en Stripe (línea del invoice o descripción general). */
 function descripcionInvoice(inv: Stripe.Invoice): string {
@@ -221,7 +222,8 @@ async function contactoDeInvoice(inv: Stripe.Invoice): Promise<{ email: string |
 /**
  * Pago exitoso de Stripe → marca la factura interna como `pagado`.
  * Match de la factura: 1) por `stripe_invoice_id` ya enlazado; 2) la recurrente del
- * mismo mes del cliente que siga pendiente. Si no hay match seguro, solo deja el enlace
+ * mismo mes del cliente que siga pendiente y cuyo MONTO coincida con lo pagado (un cobro
+ * de soporte de $87 no cierra la de marketing). Si no hay match seguro, solo deja el enlace
  * cliente↔customer y NO fuerza ninguna factura (se verá en conciliación).
  * Si había un cobro fallido activo para ese invoice, lo cierra como `recuperado`.
  */
@@ -242,16 +244,21 @@ export async function onInvoicePagada(inv: Stripe.Invoice): Promise<void> {
     const r = await consulta(`select id from public.factura_mensual where stripe_invoice_id = $1 limit 1`, [invId]);
     if (r.length) facturaId = Number(r[0]!.id);
   }
-  // 2) recurrente del mes del cliente, aún pendiente
+  // 2) recurrente del mes del cliente, aún pendiente y del mismo monto (la más cercana)
   if (!facturaId && clienteId) {
     const r = await consulta(
-      `select id from public.factura_mensual
-        where cliente_id = $1 and to_char(mes,'YYYY-MM') = $2
+      `select id, coalesce(facturado,0)::float facturado from public.factura_mensual
+        where cliente_id = $1 and to_char(mes,'YYYY-MM') = $2 and entidad = 'LLC'
           and recurrente = true and estado not in ('pagado','anulado')
-        order by id desc limit 1`,
+        order by id desc`,
       [clienteId, mesInvoice],
     );
-    if (r.length) facturaId = Number(r[0]!.id);
+    const pagado = (inv.amount_paid || inv.total || 0) / 100;
+    const candidatas = (r as Record<string, unknown>[])
+      .map((f) => ({ id: Number(f.id), dif: Math.abs(Number(f.facturado) - pagado), ok: montoCoincide(pagado, Number(f.facturado)) }))
+      .filter((f) => f.ok)
+      .sort((a, b) => a.dif - b.dif);
+    if (candidatas.length) facturaId = candidatas[0]!.id;
   }
 
   if (facturaId) {
@@ -361,7 +368,7 @@ export interface ResultadoSyncPagos { revisadas: number; marcadas: number; detal
 export async function sincronizarPagosStripe(mes: string): Promise<ResultadoSyncPagos> {
   if (!stripeConfigurado() || !/^\d{4}-\d{2}$/.test(mes)) return { revisadas: 0, marcadas: 0, detalle: [] };
   const facturas = await consulta(
-    `select f.id, f.facturado::float facturado, c.stripe_customer_id, c.email, c.nombre
+    `select f.id, f.cliente_id, f.facturado::float facturado, c.stripe_customer_id, c.email, c.nombre
        from public.factura_mensual f
        join public.clientes c on c.id = f.cliente_id
       where to_char(f.mes,'YYYY-MM') = $1
@@ -377,6 +384,29 @@ export async function sincronizarPagosStripe(mes: string): Promise<ResultadoSync
   const detalle: FilaSync[] = [];
   let marcadas = 0;
 
+  // Cobros del mes aún sin asignar, por cliente: se comparan UNO A UNO con cada factura
+  // (no la suma del mes) y se retiran al usarlos, para que un cobro no cierre dos facturas.
+  const libres = new Map<number, number[]>();
+  const cobrosLibres = async (clienteId: number, customerId: string, email: string | null): Promise<number[]> => {
+    const ya = libres.get(clienteId);
+    if (ya) return ya;
+    const { meses } = await pagosRealesCliente(customerId, cfg.recargaMontoMax, cfg.recargaPatron, email);
+    const cobros = [...(meses.find((m) => m.mes === mes)?.cobros ?? [])];
+    // Descarta los cobros que ya cerraron otra factura de este mes.
+    const pagadas = await consulta(
+      `select facturado::float facturado from public.factura_mensual
+        where cliente_id = $1 and to_char(mes,'YYYY-MM') = $2 and entidad = 'LLC' and estado = 'pagado'
+          and (stripe_status = 'paid' or lower(coalesce(medio,'')) = 'stripe')`,
+      [clienteId, mes],
+    );
+    for (const p of pagadas as Record<string, unknown>[]) {
+      const i = indiceMontoCercano(cobros, Number(p.facturado ?? 0));
+      if (i >= 0) cobros.splice(i, 1);
+    }
+    libres.set(clienteId, cobros);
+    return cobros;
+  };
+
   for (const f of facturas as Record<string, unknown>[]) {
     const facturaId = Number(f.id);
     const nombre = String(f.nombre ?? "—");
@@ -387,14 +417,13 @@ export async function sincronizarPagosStripe(mes: string): Promise<ResultadoSync
     let marcada = false;
     let nota = "";
     try {
-      const { meses } = await pagosRealesCliente(customerId, cfg.recargaMontoMax, cfg.recargaPatron, email);
-      const pm = meses.find((m) => m.mes === mes);
-      if (!pm) {
-        nota = "sin pago en Stripe este mes";
+      const cobros = await cobrosLibres(Number(f.cliente_id), customerId, email);
+      if (!cobros.length) {
+        nota = "sin pago en Stripe por asignar este mes";
       } else {
-        pagoStripe = pm.monto;
-        const tol = Math.max(2, facturado * 0.03); // tolerancia por comisiones/redondeo
-        if (Math.abs(pm.monto - facturado) <= tol) {
+        const vistos = cobros.map((m) => `$${m}`).join(" + ");
+        pagoStripe = tomarPago(cobros, facturado);
+        if (pagoStripe != null) {
           await consulta(
             `update public.factura_mensual
                 set estado = 'pagado',
@@ -410,7 +439,7 @@ export async function sincronizarPagosStripe(mes: string): Promise<ResultadoSync
           marcadas++;
           nota = "pagada en Stripe";
         } else {
-          nota = `Stripe $${pm.monto} ≠ factura $${facturado} (revisar)`;
+          nota = `Stripe ${vistos} ≠ factura $${facturado} (revisar)`;
         }
       }
     } catch {
