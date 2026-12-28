@@ -166,8 +166,44 @@ export async function asegurarRecurrentesDelMes(mes: string): Promise<number> {
       where not exists (select 1 from public.factura_item x where x.factura_id = fnew.id)`,
     [primer, anterior],
   );
+  await quitarPuntualesDelClon(primer);
   await enlazarRecurrentesSinCliente(primer);
   return res.length ?? 0;
+}
+
+/** Servicios de cobro único: no se repiten en la mensualidad del mes siguiente. */
+const SERVICIOS_PUNTUALES = ["diseno_landing", "renov_hosting", "renov_dominio", "hosting_cloud_12", "dominio_web_12"];
+
+/**
+ * Quita del clon las líneas de cobro único (landing, hosting, dominio) que venían en la
+ * factura del mes anterior. Solo si las líneas restantes suman EXACTO lo que se va a
+ * facturar; si no cuadra, no toca nada (alguien debe revisarlo).
+ */
+async function quitarPuntualesDelClon(primer: string): Promise<void> {
+  const filas = (await consulta(
+    `select f.id, coalesce(f.facturado,0)::float facturado, i.id item_id, i.servicio_clave, i.concepto, coalesce(i.monto,0)::float monto
+       from public.factura_mensual f
+       join public.factura_item i on i.factura_id = f.id
+      where f.mes = $1 and f.recurrente = true
+        and exists (select 1 from public.factura_item p where p.factura_id = f.id and p.servicio_clave = any($2::text[]))
+      order by f.id, i.orden, i.id`,
+    [primer, SERVICIOS_PUNTUALES],
+  )) as Record<string, unknown>[];
+  const porFactura = new Map<number, Record<string, unknown>[]>();
+  for (const r of filas) porFactura.set(Number(r.id), [...(porFactura.get(Number(r.id)) ?? []), r]);
+  for (const [id, items] of porFactura) {
+    const quedan = items.filter((i) => !SERVICIOS_PUNTUALES.includes(String(i.servicio_clave)));
+    const suma = quedan.reduce((s, i) => s + Number(i.monto), 0);
+    if (!quedan.length || Math.abs(suma - Number(items[0]!.facturado)) > 0.01) continue;
+    await consulta(
+      `delete from public.factura_item where factura_id = $1 and servicio_clave = any($2::text[])`,
+      [id, SERVICIOS_PUNTUALES],
+    );
+    await consulta(
+      `update public.factura_mensual set servicios = $2, precio_desglose = $3 where id = $1`,
+      [id, quedan.map((i) => String(i.concepto)).join(" + "), quedan.map((i) => `$${Number(i.monto)}`).join(" + ")],
+    );
+  }
 }
 
 /**
