@@ -43,9 +43,12 @@ export function ExportarInforme({ mesActual }: { mesActual: string }) {
     setAbierto(false);
   };
 
+  const btn: React.CSSProperties = { padding: "7px 14px", fontSize: 13, borderRadius: 8, border: "1px solid var(--border, #d8d8d8)", background: "transparent", color: "inherit", cursor: "pointer", whiteSpace: "nowrap" };
+  const activo = (d: string, h: string) => desde === d && hasta === h ? { ...btn, borderColor: "#1a1a1a", fontWeight: 600 } : btn;
+
   return (
     <>
-      <button className="icon-btn" onClick={() => setAbierto(true)} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+      <button onClick={() => setAbierto(true)} style={{ ...btn, display: "inline-flex", alignItems: "center", gap: 6 }}>
         Exportar PDF
       </button>
 
@@ -54,15 +57,15 @@ export function ExportarInforme({ mesActual }: { mesActual: string }) {
           <div onClick={(e) => e.stopPropagation()} style={{ background: "var(--panel, #fff)", color: "var(--text, #1a1a1a)", border: "1px solid var(--border, #e2e2e2)", borderRadius: 12, width: "100%", maxWidth: 480, padding: "20px 22px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
               <b style={{ fontSize: 17 }}>Exportar informe a PDF</b>
-              <button className="icon-btn" onClick={() => setAbierto(false)}>✕</button>
+              <button onClick={() => setAbierto(false)} style={{ ...btn, padding: "4px 10px" }}>✕</button>
             </div>
 
             <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>¿Qué período?</div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
-              <button className="icon-btn" onClick={() => preset(mesActual, mesActual)}>Este mes</button>
-              <button className="icon-btn" onClick={() => preset(trimIni, addMes(trimIni, 2))}>Trimestre</button>
-              <button className="icon-btn" onClick={() => preset(`${anio}-01`, addMes(`${anio}-01`, 5))}>Semestre</button>
-              <button className="icon-btn" onClick={() => preset(`${anio}-01`, `${anio}-12`)}>{`Todo ${anio}`}</button>
+              <button style={activo(mesActual, mesActual)} onClick={() => preset(mesActual, mesActual)}>Este mes</button>
+              <button style={activo(trimIni, addMes(trimIni, 2))} onClick={() => preset(trimIni, addMes(trimIni, 2))}>Trimestre</button>
+              <button style={activo(`${anio}-01`, addMes(`${anio}-01`, 5))} onClick={() => preset(`${anio}-01`, addMes(`${anio}-01`, 5))}>Semestre</button>
+              <button style={activo(`${anio}-01`, `${anio}-12`)} onClick={() => preset(`${anio}-01`, `${anio}-12`)}>{`Todo ${anio}`}</button>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
               <span style={{ fontSize: 13, color: "var(--muted,#666)" }}>Desde</span>
@@ -82,8 +85,8 @@ export function ExportarInforme({ mesActual }: { mesActual: string }) {
             </div>
 
             <div style={{ display: "flex", gap: 8 }}>
-              <button className="icon-btn" style={{ flex: 1 }} onClick={() => setAbierto(false)}>Cancelar</button>
-              <button className="icon-btn" style={{ flex: 2, background: "#1a1a1a", color: "#fff", borderColor: "#1a1a1a" }} onClick={generar}>Generar PDF</button>
+              <button style={{ ...btn, flex: 1, padding: "10px 14px" }} onClick={() => setAbierto(false)}>Cancelar</button>
+              <button style={{ ...btn, flex: 2, padding: "10px 14px", background: "#1a1a1a", color: "#fff", borderColor: "#1a1a1a", fontWeight: 600 }} onClick={generar}>Generar PDF</button>
             </div>
           </div>
         </div>
