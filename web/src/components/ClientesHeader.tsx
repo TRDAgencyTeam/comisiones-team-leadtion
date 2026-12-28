@@ -17,8 +17,8 @@ const sumaMes = (iso: string, d: number): string => {
  *  `navMes` agrega flechas ‹ › para ir al mes anterior / siguiente (el siguiente solo
  *  si no pasa del mes en curso). */
 export function ClientesHeader({
-  mes, activo, tasa, titulo, navMes,
-}: { mes: string; activo: "resumen" | "facturacion" | "egresos" | "caja" | "liquidacion"; tasa: number; titulo?: string; navMes?: boolean }) {
+  mes, activo, tasa, titulo, navMes, accion,
+}: { mes: string; activo: "resumen" | "facturacion" | "egresos" | "caja" | "liquidacion"; tasa: number; titulo?: string; navMes?: boolean; accion?: React.ReactNode }) {
   const tituloTab = { resumen: `Resumen de ${nombreMes(mes)}`, facturacion: `Facturación de ${nombreMes(mes)}`, egresos: `Egresos de ${nombreMes(mes)}`, caja: "Caja LLC", liquidacion: `Liquidación de ${nombreMes(mes)}` };
   const prev = sumaMes(mes, -1);
   const next = sumaMes(mes, 1);
@@ -32,6 +32,7 @@ export function ClientesHeader({
         </div>
         <div className="cf-monthbox">
           <div className="cf-monthrow">
+            {accion}
             {navMes && <a className="cf-mnav" href={`?mes=${prev}`} aria-label="Mes anterior" title="Mes anterior">‹</a>}
             <form className="cf-monthpick">
               <input type="month" name="mes" defaultValue={mes} />

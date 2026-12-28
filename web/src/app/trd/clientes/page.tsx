@@ -93,11 +93,7 @@ export default async function ResumenPage({ searchParams }: { searchParams: Prom
 
   return (
     <main className="cf">
-      <ClientesHeader mes={mes} activo="resumen" tasa={r.tasa} navMes />
-
-      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 10 }}>
-        <ExportarInforme mesActual={mes} />
-      </div>
+      <ClientesHeader mes={mes} activo="resumen" tasa={r.tasa} navMes accion={<ExportarInforme mesActual={mes} />} />
 
       <div className="cf-kpis">
         <div className="cf-kpi hero">
