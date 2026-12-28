@@ -6,6 +6,8 @@ import { consulta } from "@/lib/db";
 import { soloAdmin } from "@/lib/sesion";
 import { primerDiaMes, asegurarItemDetalle } from "@/lib/facturacion";
 import { tasaUsdCop } from "@/lib/fx";
+import { asegurarIngresoMedio } from "@/lib/egresos";
+import { calcLLC, MEDIOS } from "@/lib/facturacion-calc";
 import { crearClienteCompleto, recomputarPagosDeCliente, type NuevoClienteInput } from "@/app/membresias/acciones";
 import { registrarComisionComercial, COMERCIAL_DESDE } from "@/lib/comercial";
 import { calcularMora } from "@/lib/mora";
@@ -496,6 +498,14 @@ export async function eliminarEgreso(formData: FormData) {
   revalidatePath("/trd/clientes");
 }
 
+/** Otro ingreso: se escribe lo que pagó el cliente (bruto); el neto descuenta la pasarela según el medio. */
+function montosIngreso(formData: FormData) {
+  const bruto = n(formData.get("valorUsd"));
+  const m = txt(formData.get("medio"));
+  const medio = MEDIOS.some((x) => x.value === m) ? m : null;
+  return { bruto, medio, neto: calcLLC(bruto, medio).neto };
+}
+
 export async function crearIngreso(formData: FormData) {
   await soloAdmin();
   const mes = primerDiaMes(String(formData.get("mes") ?? ""));
@@ -503,11 +513,12 @@ export async function crearIngreso(formData: FormData) {
   // Los otros ingresos se cargan en Facturación: se vuelve ahí (antes mandaba a Egresos).
   const back = `/trd/clientes/facturacion?mes=${mes.slice(0, 7)}`;
   if (!concepto) redirect(`${back}&error=` + encodeURIComponent("El concepto es obligatorio."));
-  const valorUsd = n(formData.get("valorUsd"));
+  const { bruto, medio, neto } = montosIngreso(formData);
   const categoria = txt(formData.get("categoria"));
+  await asegurarIngresoMedio();
   await consulta(
-    `insert into public.ingreso_mensual (mes, concepto, valor_usd, categoria) values ($1,$2,$3,$4)`,
-    [mes, concepto, valorUsd, categoria],
+    `insert into public.ingreso_mensual (mes, concepto, valor_usd, categoria, medio, bruto_usd) values ($1,$2,$3,$4,$5,$6)`,
+    [mes, concepto, neto, categoria, medio, bruto],
   );
   await flash("¡Buen trabajo!", "caja");
   revalidatePath("/trd/clientes/facturacion");
@@ -519,12 +530,13 @@ export async function editarIngreso(formData: FormData) {
   await soloAdmin();
   const id = Number(formData.get("id"));
   const concepto = String(formData.get("concepto") ?? "").trim();
-  const valorUsd = n(formData.get("valorUsd"));
+  const { bruto, medio, neto } = montosIngreso(formData);
   const categoria = txt(formData.get("categoria"));
   if (!concepto) return;
+  await asegurarIngresoMedio();
   await consulta(
-    `update public.ingreso_mensual set concepto=$2, valor_usd=$3, categoria=$4 where id=$1`,
-    [id, concepto, valorUsd, categoria],
+    `update public.ingreso_mensual set concepto=$2, valor_usd=$3, categoria=$4, medio=$5, bruto_usd=$6 where id=$1`,
+    [id, concepto, neto, categoria, medio, bruto],
   );
   await flash("Actualizado");
   revalidatePath("/trd/clientes/facturacion");

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { soloAdmin } from "@/lib/sesion";
 import { emitirProgramadasVencidas } from "@/lib/facturas-programadas";
 import { vistaFacturacion, catalogoServicios, clientesParaFactura, netoUsdDeFactura, lineasDeFacturas, type FacturaRow } from "@/lib/facturacion";
-import { calcLLC, calcCOL, type LineaServicio } from "@/lib/facturacion-calc";
+import { calcLLC, calcCOL, MEDIOS, type LineaServicio } from "@/lib/facturacion-calc";
 import { ServiciosHover } from "@/components/ServiciosHover";
 import { otrosIngresosDelMes } from "@/lib/egresos";
 import { opcionesFormulario } from "@/lib/membresias";
@@ -237,17 +237,20 @@ export default async function FacturacionPage({ searchParams }: { searchParams: 
       </div>
       <div className="cf-table-wrap">
         <table className="cf-table" style={{ minWidth: 0 }}>
-          <thead><tr><th>Concepto</th><th>Categoría</th><th className="r">Monto USD</th><th></th></tr></thead>
+          <thead><tr><th>Concepto</th><th>Categoría</th><th>Medio</th><th className="r">Pagado</th><th className="r">Pasarela</th><th className="r">Neto USD</th><th></th></tr></thead>
           <tbody>
             {otros.map((o) => (
               <tr key={o.id}>
                 <td className="nom">{o.concepto}</td>
                 <td><span className="cf-tag caja">{o.categoria ?? "otro"}</span></td>
+                <td>{MEDIOS.find((m) => m.value === o.medio)?.label ?? "—"}</td>
+                <td className="r">{usd(o.brutoUsd ?? o.valorUsd)}</td>
+                <td className="r">{o.brutoUsd != null && o.brutoUsd > o.valorUsd ? usd(o.brutoUsd - o.valorUsd) : "—"}</td>
                 <td className="r neto">{usd(o.valorUsd)}</td>
-                <td><span className="acc"><MovimientoModal mes={mes} tipo="ingreso" editar={{ id: o.id, concepto: o.concepto, valorUsd: o.valorUsd, categoria: o.categoria }} /><form action={eliminarIngreso}><input type="hidden" name="id" value={o.id} /><button type="submit" className="btn-borrar icon-btn danger" title="Eliminar"><IconoBorrar /></button></form></span></td>
+                <td><span className="acc"><MovimientoModal mes={mes} tipo="ingreso" editar={{ id: o.id, concepto: o.concepto, valorUsd: o.valorUsd, brutoUsd: o.brutoUsd, medio: o.medio, categoria: o.categoria }} /><form action={eliminarIngreso}><input type="hidden" name="id" value={o.id} /><button type="submit" className="btn-borrar icon-btn danger" title="Eliminar"><IconoBorrar /></button></form></span></td>
               </tr>
             ))}
-            {otros.length === 0 && <tr><td colSpan={4} className="cf-empty" style={{ padding: 24 }}>Sin otros ingresos. Agrega reselling, mantenimientos, API vendida, afiliaciones…</td></tr>}
+            {otros.length === 0 && <tr><td colSpan={7} className="cf-empty" style={{ padding: 24 }}>Sin otros ingresos. Agrega reselling, mantenimientos, API vendida, afiliaciones…</td></tr>}
           </tbody>
         </table>
       </div>

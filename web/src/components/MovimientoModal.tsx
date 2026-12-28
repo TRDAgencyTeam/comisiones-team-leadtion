@@ -4,8 +4,9 @@ import { useEffect, useState } from "react";
 import { crearEgreso, crearIngreso, editarIngreso, editarEgreso, mediosPagoActivos } from "@/app/trd/clientes/acciones";
 import { IconoEditar } from "@/components/Iconos";
 import { InputMonto } from "@/components/InputMonto";
+import { calcLLC, MEDIOS } from "@/lib/facturacion-calc";
 
-export interface IngresoEdit { id: number; concepto: string; valorUsd: number; categoria: string | null }
+export interface IngresoEdit { id: number; concepto: string; valorUsd: number; brutoUsd: number | null; medio: string | null; categoria: string | null }
 export interface EgresoEdit { id: number; concepto: string; marca: string | null; valorUsd: number; valorCop: number | null; medioPago?: string | null }
 
 // Grupos de egreso → (categoria, subcategoria, afectaUtilidad)
@@ -17,6 +18,8 @@ const GRUPOS_EGRESO: Record<string, { label: string; categoria: string; subcateg
   variable:   { label: "Gasto variable del mes", categoria: "variable", subcategoria: null, afecta: true },
   caja:       { label: "Sale de caja (inversión, cuota…)", categoria: "otro", subcategoria: null, afecta: false },
 };
+
+const usd = (n: number) => new Intl.NumberFormat("es-CO", { style: "currency", currency: "USD", maximumFractionDigits: 2 }).format(n);
 
 // Categorías de "otro ingreso" (van a Facturación)
 const CAT_INGRESO = ["reselling", "afiliado", "mantenimiento", "reserva", "api", "afiliacion", "otro"];
@@ -42,6 +45,12 @@ export function MovimientoModal({
     if (!open || !esEgreso || medios) return;
     mediosPagoActivos().then(setMedios).catch(() => setMedios([]));
   }, [open, esEgreso, medios]);
+  // Otro ingreso: medio con que pagó el cliente → la pasarela se descuenta sola (igual que en facturas).
+  const brutoInicial = editar ? editar.brutoUsd ?? editar.valorUsd : 0;
+  const [medioIng, setMedioIng] = useState(editar?.medio ?? "");
+  const [bruto, setBruto] = useState(brutoInicial);
+  const calcIng = calcLLC(bruto, medioIng);
+  const abrir = () => { setMedioIng(editar?.medio ?? ""); setBruto(brutoInicial); setOpen(true); };
   // Si el medio guardado ya no está en la lista (renombrado/desactivado), igual se muestra.
   const opcionesMedio = medios ? (medio && medio !== "__otro" && !medios.includes(medio) ? [medio, ...medios] : medios) : [];
 
@@ -60,10 +69,10 @@ export function MovimientoModal({
   return (
     <>
       {esEdit
-        ? <button type="button" className="icon-btn" onClick={() => setOpen(true)} title="Editar" aria-label="Editar"><IconoEditar /></button>
+        ? <button type="button" className="icon-btn" onClick={abrir} title="Editar" aria-label="Editar"><IconoEditar /></button>
         : compact
-          ? <button type="button" className="cf-add-mini" onClick={() => setOpen(true)}>{label ?? "+ agregar"}</button>
-          : <button type="button" className={`cf-btn ${esEgreso ? "cf-btn-primary" : "cf-btn-ghost"}`} onClick={() => setOpen(true)}>{label ?? (esEgreso ? "+ Agregar egreso" : "+ Agregar otro ingreso")}</button>}
+          ? <button type="button" className="cf-add-mini" onClick={abrir}>{label ?? "+ agregar"}</button>
+          : <button type="button" className={`cf-btn ${esEgreso ? "cf-btn-primary" : "cf-btn-ghost"}`} onClick={abrir}>{label ?? (esEgreso ? "+ Agregar egreso" : "+ Agregar otro ingreso")}</button>}
       {open && (
         <div className="cf-scrim" onClick={(e) => { if (e.target === e.currentTarget) setOpen(false); }}>
           <div className="cf-modal" style={{ maxWidth: 460 }}>
@@ -94,6 +103,14 @@ export function MovimientoModal({
                     <select name="categoria" defaultValue={editar?.categoria ?? "reselling"}>{CAT_INGRESO.map((c) => <option key={c} value={c}>{c}</option>)}</select>
                   </div>
                 )}
+                {!esEgreso && (
+                  <div className="cf-f"><label>Medio de pago</label>
+                    <select name="medio" value={medioIng} onChange={(e) => setMedioIng(e.target.value)} required={!esEdit}>
+                      <option value="" disabled={!esEdit}>{esEdit ? "Sin definir" : "— ¿Por dónde entró? —"}</option>
+                      {MEDIOS.map((m) => <option key={m.value} value={m.value}>{m.value === "otro" ? "Otro (sin comisión)" : m.label}</option>)}
+                    </select>
+                  </div>
+                )}
                 {esEgreso && (
                   <div className="cf-f"><label>Medio de pago</label>
                     <select name="medioPago" value={medio} onChange={(e) => setMedio(e.target.value)} required={!esEdit}>
@@ -106,7 +123,8 @@ export function MovimientoModal({
                 )}
                 {esEgreso && !esEdit && <div className="cf-f"><label>Fecha</label><input type="date" name="fecha" defaultValue={`${mes}-01`} /></div>}
                 {esEgreso && <div className="cf-f"><label>Valor COP</label><InputMonto name="valorCop" decimales={false} defaultValue={editarEgresoData?.valorCop ?? ""} placeholder="Ej. 40.000" /></div>}
-                <div className="cf-f"><label>Valor USD</label><InputMonto name="valorUsd" defaultValue={editar?.valorUsd ?? editarEgresoData?.valorUsd ?? ""} placeholder="Ej. 12,71" required={!esEgreso} />
+                <div className="cf-f"><label>{esEgreso ? "Valor USD" : "Valor pagado USD"}</label><InputMonto name="valorUsd" defaultValue={editar ? brutoInicial : editarEgresoData?.valorUsd ?? ""} onValor={setBruto} placeholder="Ej. 12,71" required={!esEgreso} />
+                  {!esEgreso && calcIng.pasarela > 0 && <span className="cf-hint">Comisión Stripe −{usd(calcIng.pasarela)} · entra <b>{usd(calcIng.neto)}</b></span>}
                   {esEgreso && <span className="cf-hint">Pon <b>COP o USD</b> (el otro se calcula solo con la tasa del día).</span>}</div>
               </div>
               <div className="cf-modal-foot"><button type="button" className="cf-btn cf-btn-ghost" onClick={() => setOpen(false)}>Cancelar</button><button type="submit" className="cf-btn cf-btn-primary">Guardar</button></div>

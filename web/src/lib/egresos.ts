@@ -269,7 +269,11 @@ export interface IngresoRow {
   mes: string;
   concepto: string;
   fecha: string | null;
+  /** NETO que entra (ya sin comisión de pasarela): es lo que suman Resumen, P&L e informe. */
   valorUsd: number;
+  /** Lo que pagó el cliente antes de la pasarela (null en ingresos viejos). */
+  brutoUsd: number | null;
+  medio: string | null;
   categoria: string | null;
 }
 
@@ -302,7 +306,14 @@ export async function otrosIngresosDelMes(mes: string): Promise<IngresoRow[]> {
   return rows.map((r: Record<string, unknown>) => ({
     id: Number(r.id), mes: toISO(r.mes)!.slice(0, 7), concepto: String(r.concepto),
     fecha: toISO(r.fecha), valorUsd: num(r.valor_usd), categoria: (r.categoria as string) ?? null,
+    brutoUsd: r.bruto_usd != null ? Number(r.bruto_usd) : null, medio: (r.medio as string) ?? null,
   }));
+}
+
+/** Migración 0076 (idempotente): medio de pago y valor bruto de los otros ingresos. */
+export async function asegurarIngresoMedio(): Promise<void> {
+  await consulta(`alter table public.ingreso_mensual add column if not exists medio text`);
+  await consulta(`alter table public.ingreso_mensual add column if not exists bruto_usd numeric(14,2)`);
 }
 
 export interface ResumenMes {
